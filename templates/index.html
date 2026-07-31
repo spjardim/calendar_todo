@@ -1,30 +1,30 @@
 {% extends 'base.html' %}
 
 {% block content %}
-    <h1 class="title">{% block title %} Students {% endblock %}</h1>
+    <h1 class="title">{% block title %} Todos {% endblock %}</h1>
     <div class="content">
-        {% for student in students %}
-            <div class="student">
-                <p><b>#{{ student.id }}</b></p>
+        {% for event in events %}
+            <div class="event">
+                <p><b>#{{ event.id }}</b></p>
                 <b>
                     <p class="name">
-                        <a href="{{ url_for('student', student_id=student.id)}}">
-                            {{ student.firstname }} {{ student.lastname }}
+                        <a href="{{ url_for('detail', event_id=event.id)}}">
+                            {{ event.title }} {{ event.description }}
                         </a>
                     </p>
                 </b>
-                <p>{{ student.email }}</p>
-                <p>{{ student.age }} years old.</p>
-                <p>Joined: {{ student.created_at }}</p>
+                <p>{{ event.date }}</p>
+                <p>{{ event.time }}</p>
+                <p>Recurring: {{ event.reoccuring }}</p>
                 <div class="bio">
-                    <h4>Bio</h4>
-                    <p>{{ student.bio }}</p>
+                    <h4>Repeat rate</h4>
+                    <p>{{ event.reoccuring_rate }}</p>
                 </div>
-                <a href="{{ url_for('edit', student_id=student.id) }}">Edit</a>
+                <a href="{{ url_for('edit', event_id=event.id) }}">Edit</a>
                 <hr>
                 <form method="POST"
-                        action="{{ url_for('delete', student_id=student.id) }}">
-                    <input type="submit" value="Delete Student"
+                        action="{{ url_for('delete', event_id=event.id) }}">
+                    <input type="submit" value="Delete"
                         onclick="return confirm('Are you sure you want to delete this entry?')">
                 </form>
 

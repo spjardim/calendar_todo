@@ -2,51 +2,48 @@
 
 {% block content %}
     <h1 style="width: 100%">
-        {% block title %} Edit {{ student.firstname }}
-                               {{ student.lastname }}'s Details
+        {% block title %} Edit {{ event.title }}
         {% endblock %}
     </h1>
     <form method="post">
         <p>
-            <label for="firstname">First Name</label>
-            <input type="text" name="firstname"
-                   value={{ student.firstname }}
-                   placeholder="First name">
+            <label for="title">Title</label>
+            <input type="text" name="title"
+                   value="{{ event.title }}"
+                   placeholder="Title">
             </input>
         </p>
 
         <p>
-            <label for="lastname">Last Name</label>
-            <input type="text" name="lastname"
-                   value={{ student.lastname }}
-                   placeholder="Last name">
+            <label for="date">Date</label>
+            <input type="date" name="date"
+                   value="{{ event.date.strftime('%Y-%m-%d') if event.date else '' }}">
             </input>
         </p>
 
         <p>
-            <label for="email">Email</label>
-            <input type="email" name="email"
-                   value={{ student.email }}
-                   placeholder="Student email">
+            <label for="time">Time</label>
+            <input type="time" name="time"
+                   value="{{ event.time.strftime('%H:%M') if event.time else '' }}">
             </input>
         </p>
 
         <p>
-            <label for="age">Age</label>
-            <input type="number" name="age"
-                   value={{ student.age }}
-                   placeholder="Age">
+            <label for="reoccuring_rate">Repeat rate</label>
+            <input type="text" name="reoccuring_rate"
+                   value="{{ event.reoccuring_rate }}"
+                   placeholder="e.g. daily, weekly, none">
             </input>
         </p>
 
         <p>
-        <label for="bio">Bio</label>
+        <label for="description">Description</label>
         <br>
-        <textarea name="bio"
-                  placeholder="Bio"
+        <textarea name="description"
+                  placeholder="Description"
                   rows="15"
                   cols="60"
-                  >{{ student.bio }}</textarea>
+                  >{{ event.description }}</textarea>
         </p>
         <p>
             <button type="submit">Submit</button>

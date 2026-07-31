@@ -1,41 +1,39 @@
 {% extends 'base.html' %}
 
 {% block content %}
-    <h1 style="width: 100%">{% block title %} Add a New Student {% endblock %}</h1>
+    <h1 style="width: 100%">{% block title %} Add a New Todo {% endblock %}</h1>
     <form method="post">
         <p>
-            <label for="firstname">First Name</label>
-            <input type="text" name="firstname"
-                   placeholder="First name">
+            <label for="title">Title</label>
+            <input type="text" name="title"
+                   placeholder="Title">
             </input>
         </p>
 
         <p>
-            <label for="lastname">Last Name</label>
-            <input type="text" name="lastname"
-                   placeholder="Last name">
+            <label for="date">Date</label>
+            <input type="date" name="date">
             </input>
         </p>
 
         <p>
-            <label for="email">Email</label>
-            <input type="email" name="email"
-                   placeholder="Student email">
+            <label for="time">Time</label>
+            <input type="time" name="time">
             </input>
         </p>
 
         <p>
-            <label for="age">Age</label>
-            <input type="number" name="age"
-                   placeholder="Age">
+            <label for="reoccuring_rate">Repeat rate</label>
+            <input type="text" name="reoccuring_rate"
+                   placeholder="e.g. daily, weekly, none">
             </input>
         </p>
 
         <p>
-        <label for="bio">Bio</label>
+        <label for="description">Description</label>
         <br>
-        <textarea name="bio"
-                  placeholder="Bio"
+        <textarea name="description"
+                  placeholder="Description"
                   rows="15"
                   cols="60"
                   ></textarea>

@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+
+{% block content %}
+    <span class="title">
+        <h1>{% block title %} {{ event.title }} {{ event.description }}{% endblock %}</h1>
+    </span>
+    <div class="content">
+            <div class="event">
+                <p><b>#{{ event.id }}</b></p>
+                <b>
+                    <p class="name">
+                        <a href="{{ url_for('detail', event_id=event.id)}}">
+                            {{ event.title }} {{ event.description }}
+                        </a>
+                    </p>
+                </b>
+                <p>{{ event.date }}</p>
+                <p>{{ event.time }}</p>
+                <p>Recurring: {{ event.reoccuring }}</p>
+                <div class="bio">
+                    <h4>Repeat rate</h4>
+                    <p>{{ event.reoccuring_rate }}</p>
+                </div>
+            </div>
+    </div>
+{% endblock %}
