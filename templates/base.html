@@ -4,53 +4,352 @@
     <meta charset="UTF-8">
     <title>{% block title %} {% endblock %} - FlaskApp</title>
     <style>
-        .title {
-            margin: 5px;
+        :root {
+            --color-bg: #f3eee3;
+            --color-surface: #fffcf5;
+            --color-surface-alt: #eae1cc;
+            --color-text: #362f27;
+            --color-text-muted: #7a6e5c;
+            --color-border: #ded0b4;
+
+            --color-todo: #c1592c;
+            --color-todo-tint: #c1592c22;
+            --color-todo-dark: #9c4620;
+
+            --color-cal: #4e7266;
+            --color-cal-tint: #4e726622;
+            --color-cal-dark: #3b584f;
+
+            --color-accent: #d9a441;
+            --color-danger: #a23e36;
+            --color-danger-dark: #7e2f29;
+
+            --font-display: Georgia, 'Iowan Old Style', 'Times New Roman', serif;
+            --font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            --font-mono: 'Courier New', ui-monospace, monospace;
+
+            --radius: 10px;
+            --shadow: 0 2px 10px rgba(54, 47, 39, 0.14);
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: var(--font-body);
+            color: var(--color-text);
+            background-color: var(--color-bg);
+            background-image: radial-gradient(var(--color-border) 1px, transparent 1px);
+            background-size: 22px 22px;
+        }
+
+        h1, h2 {
+            font-family: var(--font-display);
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            margin: 0;
         }
 
         .content {
-            margin: 5px;
-            width: 100%;
+            padding: 20px;
+        }
+
+        .dashboard {
             display: flex;
-            flex-direction: row;
-            flex-wrap: wrap;
+            align-items: flex-start;
+            gap: 20px;
         }
 
-        .event {
-            flex: 20%;
-            padding: 10px;
-            margin: 5px;
-            background-color: #f3f3f3;
-            inline-size: 100%;
+        .todo_box {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-width: 0;
+            height: 95vh;
+            text-align: left;
+            background-color: var(--color-surface);
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+            overflow: hidden;
         }
 
-        .bio {
-            padding: 10px;
-            margin: 5px;
-            background-color: #ffffff;
-            color: #004835;
+        .todo_header {
+            background-color: var(--color-todo);
+            flex-shrink: 0;
+            padding: 12px 16px;
+            margin: 0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
         }
 
-        .name a {
-            color: #00a36f;
-            text-decoration: none;
+        .todo_header h1 {
+            color: var(--color-surface);
+            font-size: 1.4em;
         }
 
-        nav a {
-            color: #d64161;
-            font-size: 3em;
-            margin-left: 50px;
-            text-decoration: none;
+        .add_btn {
+            width: 36px;
+            height: 36px;
+            border-radius: 6px;
+            border: 1px solid var(--color-surface);
+            background-color: transparent;
+            color: var(--color-surface);
+            font-family: var(--font-display);
+            font-size: 1.4em;
+            line-height: 1;
+            cursor: pointer;
+            flex-shrink: 0;
         }
+
+        .add_btn:hover {
+            background-color: var(--color-surface);
+            color: var(--color-todo-dark);
+        }
+
+        .todo_sub_headers {
+            border-radius: 6px;
+            background-color: var(--color-todo-tint);
+            color: var(--color-todo-dark);
+            flex-shrink: 0;
+            padding: 6px 12px;
+            margin: 12px 12px 0 12px;
+            font-size: 0.95em;
+        }
+
+        .upcoming,
+        .misc {
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .upcoming_box,
+        .misc_box {
+            border: none;
+            padding: 12px;
+            font: 16px/1.4 var(--font-body);
+            overflow-y: auto;
+            text-align: left;
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .todo_item {
+            border-radius: 8px;
+            background-color: var(--color-surface-alt);
+            border: 1px solid var(--color-border);
+            padding: 10px 14px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        .todo_item_info {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+        }
+
+        .todo_item_title {
+            font-weight: bold;
+        }
+
+        .todo_item_when {
+            font-size: 0.8em;
+            font-family: var(--font-mono);
+            color: var(--color-text-muted);
+        }
+
+        .todo_item_controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+
+        .todo_item_controls input[type="checkbox"] {
+            width: 20px;
+            height: 20px;
+            accent-color: var(--color-todo);
+        }
+
+        .edit_btn {
+            width: 32px;
+            height: 32px;
+            border-radius: 6px;
+            border: none;
+            background-color: var(--color-cal);
+            color: var(--color-surface);
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .edit_btn:hover {
+            background-color: var(--color-cal-dark);
+        }
+
+        .edit_btn::before {
+            font-family: fontAwesome;
+            content: "\f044";
+        }
+
+        .delete_btn {
+            width: 32px;
+            height: 32px;
+            border-radius: 6px;
+            border: none;
+            background-color: var(--color-danger);
+            color: var(--color-surface);
+            font-size: 1.1em;
+            line-height: 1;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .delete_btn:hover {
+            background-color: var(--color-danger-dark);
+        }
+
+        .todo_item_title_btn {
+            background: none;
+            border: none;
+            padding: 0;
+            margin: 0;
+            font: inherit;
+            color: inherit;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .todo_item_title_btn:hover .todo_item_title {
+            text-decoration: underline;
+            text-decoration-color: var(--color-todo);
+        }
+
+        dialog {
+            border: none;
+            border-top: 5px solid var(--color-todo);
+            border-radius: var(--radius);
+            padding: 24px;
+            background-color: var(--color-surface);
+            color: var(--color-text);
+            box-shadow: 0 8px 28px rgba(54, 47, 39, 0.3);
+            font-family: var(--font-body);
+        }
+
+        dialog::backdrop {
+            background: rgba(54, 47, 39, 0.45);
+        }
+
+        dialog h2 {
+            font-size: 1.3em;
+            color: var(--color-todo-dark);
+            margin-bottom: 10px;
+        }
+
+        dialog p {
+            margin: 6px 0;
+        }
+
+        dialog label {
+            display: inline-block;
+            min-width: 130px;
+            margin-top: 10px;
+            font-size: 0.85em;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--color-text-muted);
+        }
+
+        dialog input,
+        dialog select,
+        dialog textarea {
+            font-family: var(--font-mono);
+            font-size: 0.95em;
+            color: var(--color-text);
+            background: transparent;
+            border: none;
+            border-bottom: 1px solid var(--color-border);
+            padding: 4px 2px;
+            outline: none;
+        }
+
+        dialog input:focus,
+        dialog select:focus,
+        dialog textarea:focus {
+            border-bottom: 1px solid var(--color-todo);
+        }
+
+        dialog textarea {
+            display: block;
+            width: 100%;
+            margin-top: 6px;
+            border: 1px solid var(--color-border);
+            border-radius: 6px;
+            padding: 8px;
+        }
+
+        dialog button[type="submit"]:not(.delete_btn) {
+            background-color: var(--color-todo);
+            color: var(--color-surface);
+            border: none;
+            border-radius: 6px;
+            padding: 10px 22px;
+            font-family: var(--font-display);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            font-size: 0.85em;
+            cursor: pointer;
+            margin-top: 16px;
+        }
+
+        dialog button[type="submit"]:not(.delete_btn):hover {
+            background-color: var(--color-todo-dark);
+        }
+
+        dialog button[type="button"] {
+            background: none;
+            border: 1px solid var(--color-border);
+            color: var(--color-text-muted);
+            border-radius: 6px;
+            padding: 10px 22px;
+            font-family: var(--font-display);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            font-size: 0.85em;
+            cursor: pointer;
+            margin-top: 16px;
+        }
+
+        dialog button[type="button"]:hover {
+            border-color: var(--color-text-muted);
+            color: var(--color-text);
+        }
+
+        dialog .delete_btn {
+            margin-top: 16px;
+            width: auto;
+            height: auto;
+            padding: 10px 22px;
+            font-family: var(--font-display);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            font-size: 0.85em;
+        }
+
     </style>
 </head>
 <body>
-    <nav>
-        <a href="{{ url_for('index') }}">FlaskApp</a>
-        <a href="{{ url_for('create') }}">Create</a>
-        <a href="#">About</a>
-    </nav>
-    <hr>
     <div class="content">
         {% block content %} {% endblock %}
     </div>

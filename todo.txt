@@ -1,0 +1,26 @@
+Todo — core features (no recurrence yet)
+
+ Wire the todo box's + button (.add_btn) to a real add-todo <dialog>, submitting to your existing /create/ route
+ Wire each row's edit button (.edit_btn) to an edit <dialog> pre-filled with that todo's data, submitting to /<id>/edit/
+ Wire the "done" checkbox to actually persist — needs a new route (e.g. POST /<id>/toggle/), since the done column exists now but nothing sets it yet
+ Add a delete action back to the row UI — the original flat-list version had a delete form/button, but it didn't carry over into the new card layout (.todo_item_controls only has the checkbox + edit button right now); your /<id>/delete/ route still exists and is just unused
+ Add "click title/description for detail" — a popup showing the full todo (can likely reuse your existing detail.html/detail() route as the content)
+Todo — onto the calendar
+
+ Query todos with a date set and render them into .day_content for the matching day
+ Decide + implement what happens when a day has more todos than fit in its fixed-height cell (mini-scroll vs. truncate + "N more")
+Recurrence — build once, shared by both models
+
+ Design the generator: given a start date, interval (daily/weekly/biweekly/monthly), and range, return the list of occurrence dates — model-agnostic, no Todo/Event awareness baked in
+ Add a series_id column to Todo (only done has been added so far)
+ Wire it into todo creation: when reoccuring_rate is set, generate N materialized Todo rows sharing one series_id instead of a single row
+ Update the todo-list query to show only the earliest not-done occurrence per series_id, while the calendar still shows every generated occurrence
+ Decide what a fully-completed series does (nothing further, since the range is bounded by design — just confirming this is still the accepted tradeoff)
+Event — new model, built from scratch
+
+ Create the Event model: title, description, date, time, series_id — separate table from Todo
+ Build Event CRUD routes, mirroring what already exists for Todo (create/edit/delete)
+ Build the add/edit-event <dialog>, opened from a calendar day's + button (.day_add_btn is already stubbed visually), pre-filled with the clicked date
+ Wire Event recurrence using the same generator from the recurrence section — no new generation logic needed
+ Render Events into .day_content alongside Todos, visually distinguished (different accent color or similar) since they're conceptually different but now share the same cells
+ Confirm Events never show up on the todo list (should fall out naturally, since the todo list only ever queries Todo — just worth a conscious check once Event exists)

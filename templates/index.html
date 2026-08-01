@@ -1,34 +1,125 @@
 {% extends 'base.html' %}
-
 {% block content %}
-    <h1 class="title">{% block title %} Todos {% endblock %}</h1>
-    <div class="content">
-        {% for event in events %}
-            <div class="event">
-                <p><b>#{{ event.id }}</b></p>
-                <b>
-                    <p class="name">
-                        <a href="{{ url_for('detail', event_id=event.id)}}">
-                            {{ event.title }} {{ event.description }}
-                        </a>
-                    </p>
-                </b>
-                <p>{{ event.date }}</p>
-                <p>{{ event.time }}</p>
-                <p>Recurring: {{ event.reoccuring }}</p>
-                <div class="bio">
-                    <h4>Repeat rate</h4>
-                    <p>{{ event.reoccuring_rate }}</p>
-                </div>
-                <a href="{{ url_for('edit', event_id=event.id) }}">Edit</a>
-                <hr>
-                <form method="POST"
-                        action="{{ url_for('delete', event_id=event.id) }}">
-                    <input type="submit" value="Delete"
-                        onclick="return confirm('Are you sure you want to delete this entry?')">
-                </form>
+<link href="https://maxcdn.bootstrapcdn.com/font-awesome/4.7.0/css/font-awesome.min.css" rel="stylesheet"/>
 
-            </div>
-        {% endfor %}
+{% macro todo_item(item) %}
+<div class="todo_item">
+    <div class="todo_item_info">
+        <button type="button" class="todo_item_title_btn"
+                onclick="document.getElementById('detail_dialog_{{ item.id }}').showModal()">
+            <span class="todo_item_title">{{ item.title }}</span>
+        </button>
+        {% if item.date %}
+        <span class="todo_item_when">{{ item.date.date() }}{% if item.time %} {{ item.time }}{% endif %}</span>
+        {% endif %}
     </div>
+    <div class="todo_item_controls">
+        <form method="post" action="{{ url_for('toggle', event_id=item.id) }}">
+            <input type="checkbox" name="done" {% if item.done %}checked{% endif %} onchange="this.form.submit()">
+        </form>
+        <button class="edit_btn" type="button" aria-label="Edit todo"
+                onclick="document.getElementById('edit_dialog_{{ item.id }}').showModal()"></button>
+        <form method="post" action="{{ url_for('delete', event_id=item.id) }}"
+              onsubmit="return confirm('Delete this todo?')">
+            <button class="delete_btn" type="submit" aria-label="Delete todo">&times;</button>
+        </form>
+    </div>
+</div>
+
+<dialog id="detail_dialog_{{ item.id }}">
+    <h2>{{ item.title }}</h2>
+    {% if item.date %}<p>{{ item.date.date() }}{% if item.time %} {{ item.time }}{% endif %}</p>{% endif %}
+    <p>{{ item.description }}</p>
+    <p>Repeats: {{ item.reoccuring_rate or 'None' }}</p>
+    <button type="button" onclick="document.getElementById('detail_dialog_{{ item.id }}').close()">Close</button>
+</dialog>
+
+<dialog id="edit_dialog_{{ item.id }}">
+    <form method="post" action="{{ url_for('edit', event_id=item.id) }}">
+        <label for="edit_title_{{ item.id }}">Title:</label>
+        <input type="text" id="edit_title_{{ item.id }}" name="title" value="{{ item.title }}" required>
+        <br>
+        <label for="edit_date_{{ item.id }}">Date:</label>
+        <input type="date" id="edit_date_{{ item.id }}" name="date"
+               value="{{ item.date.strftime('%Y-%m-%d') if item.date else '' }}">
+        <br>
+        <label for="edit_time_{{ item.id }}">Time:</label>
+        <input type="time" id="edit_time_{{ item.id }}" name="time"
+               value="{{ item.time.strftime('%H:%M') if item.time else '' }}">
+        <br>
+        <label for="edit_reoccuring_rate_{{ item.id }}">Reoccuring Rate:</label>
+        <select id="edit_reoccuring_rate_{{ item.id }}" name="reoccuring_rate">
+            <option value="none" {% if not item.reoccuring_rate %}selected{% endif %}>None</option>
+            <option value="daily" {% if item.reoccuring_rate == 'daily' %}selected{% endif %}>Daily</option>
+            <option value="weekly" {% if item.reoccuring_rate == 'weekly' %}selected{% endif %}>Weekly</option>
+            <option value="bi-weekly" {% if item.reoccuring_rate == 'bi-weekly' %}selected{% endif %}>Bi-Weekly</option>
+            <option value="monthly" {% if item.reoccuring_rate == 'monthly' %}selected{% endif %}>Monthly</option>
+        </select>
+        <br>
+        <label for="edit_description_{{ item.id }}">Description:</label>
+        <textarea id="edit_description_{{ item.id }}" name="description">{{ item.description }}</textarea>
+        <br>
+        <button type="submit">Save</button>
+        <button type="button" onclick="document.getElementById('edit_dialog_{{ item.id }}').close()">Cancel</button>
+    </form>
+</dialog>
+{% endmacro %}
+
+<div class="dashboard">
+    <div class="todo_box">
+        <dialog id="add_todo_dialog">
+            <form method="post" action="{{ url_for('create') }}">
+                <label for="todo_title">Title:</label>
+                <input type="text" id="todo_title" name="title" required>
+                <br>
+                <label for="todo_date">Date:</label>
+                <input type="date" id="todo_date" name="date">
+                <br>
+                <label for="todo_time">Time:</label>
+                <input type="time" id="todo_time" name="time">
+                <br>
+                <label for="todo_reoccuring_rate">Reoccuring Rate:</label>
+                <select id="todo_reoccuring_rate" name="reoccuring_rate">
+                    <option value="none">None</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="bi-weekly">Bi-Weekly</option>
+                    <option value="monthly">Monthly</option>
+
+                </select>
+                <br>
+                <label for="todo_repeat_count">Repeat Count:</label>
+                <input type="number" id="todo_repeat_count" name="repeat_count" min="1" value="1">
+                <br>
+                <label for="todo_description">Description:</label>
+                <textarea id="todo_description" name="description"></textarea>
+                <br>
+                <button type="submit">Add Todo</button>
+                <button type="button" onclick="document.getElementById('add_todo_dialog').close()">Cancel</button>
+            </form>
+        </dialog>
+        <div class="todo_header">
+            <h1>Todos</h1>
+            <button type="button" class="add_btn" aria-label="Add todo" onclick="document.getElementById('add_todo_dialog').showModal()">+</button>
+
+        </div>
+        <div class="upcoming">
+            <h2 class="todo_sub_headers"> Upcoming </h2>
+            <div class="upcoming_box">
+                {% for deadline in deadlines %}
+                {{ todo_item(deadline) }}
+                {% endfor %}
+            </div>
+        </div>
+        <div class="misc">
+            <h2 class="todo_sub_headers"> Misc </h2>
+            <div class="misc_box">
+                {% for no_deadline in no_deadlines %}
+                {{ todo_item(no_deadline) }}
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    {% include 'calendar.html' %}
+</div>
 {% endblock %}

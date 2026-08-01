@@ -1,0 +1,285 @@
+<style>
+    .calendar_box {
+        /* Single source of truth: everything below is derived from these four values,
+           so the box, the visible area, and each row size stay in sync automatically. */
+        --box-height: 95vh;
+        --header-height: 56px;
+        --row-gap: 10px;
+        --visible-rows: 4;
+        --row-height: calc((var(--box-height) - var(--header-height) - (var(--visible-rows) * var(--row-gap))) / var(--visible-rows));
+
+        display: flex;
+        flex-direction: column;
+        flex: 2;
+        min-width: 0;
+        gap: var(--row-gap);
+        height: var(--box-height);
+        overflow: hidden;
+        background-color: var(--color-surface);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+    }
+
+    .calendar_header {
+        height: var(--header-height);
+        background-color: var(--color-cal);
+        flex-shrink: 0;
+        padding: 0 16px;
+        margin: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        box-sizing: border-box;
+    }
+
+    .calendar_header h1 {
+        color: var(--color-surface);
+        font-size: 1.4em;
+    }
+
+    .calendar_header a {
+        color: var(--color-surface);
+        font-family: var(--font-display);
+        font-size: 0.85em;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        border: 1px solid var(--color-surface);
+        border-radius: 6px;
+        padding: 6px 12px;
+        text-decoration: none;
+    }
+
+    .calendar_header a:hover {
+        background-color: var(--color-surface);
+        color: var(--color-cal-dark);
+    }
+
+    .days_of_week {
+        display: flex;
+        gap: var(--row-gap);
+        padding: 0 12px;
+    }
+
+    .day_label {
+        flex: 1;
+        text-align: center;
+        font-size: 0.8em;
+        font-family: var(--font-display);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--color-text-muted);
+    }
+
+    .calendar_part {
+        height: calc(var(--box-height) - var(--header-height) - var(--row-gap));
+        display: flex;
+        flex-direction: column;
+        gap: var(--row-gap);
+        overflow-y: auto;
+        scroll-behavior: smooth;
+        box-sizing: border-box;
+        padding: 0 12px 12px;
+    }
+
+    .calendar_week {
+        display: flex;
+        gap: 10px;
+        flex-shrink: 0;
+    }
+
+    .calendar_day {
+        flex: 1;
+        height: var(--row-height);
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        padding: 8px;
+        text-align: center;
+        box-sizing: border-box;
+        overflow: hidden;
+        background-color: var(--color-surface);
+        font-family: var(--font-mono);
+        color: var(--color-text);
+    }
+
+    .calendar_day.today {
+        border: 3px solid var(--color-accent);
+    }
+
+    .calendar_day.past {
+        background-color: var(--color-surface-alt);
+        color: var(--color-text-muted);
+    }
+
+    .day_banner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 8px;
+    }
+
+    .day_add_btn {
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        border: none;
+        background-color: var(--color-cal);
+        color: var(--color-surface);
+        font-size: 0.85em;
+        line-height: 1;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+    .day_add_btn:hover {
+        background-color: var(--color-cal-dark);
+    }
+
+    .day_content {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        overflow-y: auto;
+    }
+
+    .day_todo {
+        background-color: var(--color-todo-tint);
+        color: var(--color-todo-dark);
+        border-radius: 4px;
+        padding: 2px 6px;
+        font-size: 0.8em;
+        text-align: left;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .day_event {
+        background-color: var(--color-cal-tint);
+        color: var(--color-cal-dark);
+        border: none;
+        border-radius: 4px;
+        padding: 2px 6px;
+        font-size: 0.8em;
+        text-align: left;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+        font-family: inherit;
+    }
+
+    .day_event:hover {
+        background-color: var(--color-cal-dark);
+        color: var(--color-surface);
+    }
+</style>
+
+{% macro add_event_dialog(day) %}
+{% set day_key = day.strftime('%Y%m%d') %}
+<dialog id="add_event_dialog_{{ day_key }}">
+    <form method="post" action="{{ url_for('create_event') }}">
+        <p><b>{{ day.strftime('%A, %B %d, %Y') }}</b></p>
+        <input type="hidden" name="date" value="{{ day.isoformat() }}">
+        <label for="event_title_{{ day_key }}">Title:</label>
+        <input type="text" id="event_title_{{ day_key }}" name="title" required>
+        <br>
+        <label for="event_time_{{ day_key }}">Time:</label>
+        <input type="time" id="event_time_{{ day_key }}" name="time">
+        <br>
+        <label for="event_reoccuring_rate_{{ day_key }}">Reoccuring Rate:</label>
+        <select id="event_reoccuring_rate_{{ day_key }}" name="reoccuring_rate">
+            <option value="none">None</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="bi-weekly">Bi-Weekly</option>
+            <option value="monthly">Monthly</option>
+        </select>
+        <br>
+        <label for="event_repeat_count_{{ day_key }}">Repeat Count:</label>
+        <input type="number" id="event_repeat_count_{{ day_key }}" name="repeat_count" min="1" value="1">
+        <br>
+        <label for="event_description_{{ day_key }}">Description:</label>
+        <textarea id="event_description_{{ day_key }}" name="description"></textarea>
+        <br>
+        <button type="submit">Add Event</button>
+        <button type="button" onclick="document.getElementById('add_event_dialog_{{ day_key }}').close()">Cancel</button>
+    </form>
+</dialog>
+{% endmacro %}
+
+{% macro event_edit_dialog(evt) %}
+<dialog id="edit_event_dialog_{{ evt.id }}">
+    <form method="post" action="{{ url_for('edit_event', event_id=evt.id) }}">
+        <label for="edit_event_title_{{ evt.id }}">Title:</label>
+        <input type="text" id="edit_event_title_{{ evt.id }}" name="title" value="{{ evt.title }}" required>
+        <br>
+        <label for="edit_event_date_{{ evt.id }}">Date:</label>
+        <input type="date" id="edit_event_date_{{ evt.id }}" name="date" value="{{ evt.date.strftime('%Y-%m-%d') }}" required>
+        <br>
+        <label for="edit_event_time_{{ evt.id }}">Time:</label>
+        <input type="time" id="edit_event_time_{{ evt.id }}" name="time" value="{{ evt.time.strftime('%H:%M') if evt.time else '' }}">
+        <br>
+        <p>Repeats: {{ evt.reoccuring_rate or 'None' }}</p>
+        <label for="edit_event_description_{{ evt.id }}">Description:</label>
+        <textarea id="edit_event_description_{{ evt.id }}" name="description">{{ evt.description }}</textarea>
+        <br>
+        <button type="submit">Save</button>
+        <button type="button" onclick="document.getElementById('edit_event_dialog_{{ evt.id }}').close()">Cancel</button>
+    </form>
+    <form method="post" action="{{ url_for('delete_event', event_id=evt.id) }}" onsubmit="return confirm('Delete this event?')">
+        <button type="submit" class="delete_btn">Delete Event</button>
+    </form>
+</dialog>
+{% endmacro %}
+<div class="calendar_box">
+    <div class="calendar_header">
+        <h1>Calendar</h1>
+        <a href="#current-week">Home</a> 
+    </div>
+    <div class="days_of_week">
+        {% for day in ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] %}
+        <div class="day_label">{{ day }}</div>
+        {% endfor %}
+    </div>
+    <div class="calendar_part">
+        {% set current_week_index = weeks|length // 2 %}
+        {% for week in weeks %}
+        <div class="calendar_week" {% if loop.index0 == current_week_index %} id="current-week" {% endif %}>
+            {% for day in week %}
+            {% set day_key = day.strftime('%Y%m%d') %}
+            <div class="calendar_day{% if day == today %} today{% endif %}{% if day < today %} past{% endif %}">
+                <div class="day_banner">
+                    <div> {{ day.strftime('%b') }} {{ day.day }}, {{ day.strftime('%y') }} </div>
+                    <div>
+                        <button class="day_add_btn" type="button" aria-label="Add event"
+                                onclick="document.getElementById('add_event_dialog_{{ day_key }}').showModal()">+</button>
+                    </div>
+                </div>
+                <div class="day_content">
+                    {% for todo in todos_by_date.get(day, []) %}
+                    <div class="day_todo">{{ todo.title }}</div>
+                    {% endfor %}
+                    {% for evt in events_by_date.get(day, []) %}
+                    <button type="button" class="day_event"
+                            onclick="document.getElementById('edit_event_dialog_{{ evt.id }}').showModal()">{{ evt.title }}</button>
+                    {% endfor %}
+                </div>
+            </div>
+            {{ add_event_dialog(day) }}
+            {% for evt in events_by_date.get(day, []) %}
+            {{ event_edit_dialog(evt) }}
+            {% endfor %}
+            {% endfor %}
+        </div>
+        {% endfor %}
+    </div>
+</div>
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        var currentWeek = document.getElementById('current-week');
+        if (currentWeek) {
+            currentWeek.scrollIntoView({ block: 'start' });
+        }
+    });
+</script>
