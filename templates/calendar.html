@@ -55,6 +55,22 @@
         color: var(--color-cal-dark);
     }
 
+    .calendar_header_actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .calendar_header .add_btn {
+        width: 28px;
+        height: 28px;
+        font-size: 1.1em;
+    }
+
+    .calendar_header .add_btn:hover {
+        color: var(--color-cal-dark);
+    }
+
     .days_of_week {
         display: flex;
         gap: var(--row-gap);
@@ -175,12 +191,18 @@
     }
 </style>
 
-{% macro add_event_dialog(day) %}
-{% set day_key = day.strftime('%Y%m%d') %}
+{% macro add_event_dialog(day=None) %}
+{% set day_key = day.strftime('%Y%m%d') if day else 'general' %}
 <dialog id="add_event_dialog_{{ day_key }}">
     <form method="post" action="{{ url_for('create_event') }}">
+        {% if day %}
         <p><b>{{ day.strftime('%A, %B %d, %Y') }}</b></p>
         <input type="hidden" name="date" value="{{ day.isoformat() }}">
+        {% else %}
+        <label for="event_date_{{ day_key }}">Date:</label>
+        <input type="date" id="event_date_{{ day_key }}" name="date" required>
+        <br>
+        {% endif %}
         <label for="event_title_{{ day_key }}">Title:</label>
         <input type="text" id="event_title_{{ day_key }}" name="title" required>
         <br>
@@ -235,8 +257,12 @@
 <div class="calendar_box">
     <div class="calendar_header">
         <h1>Calendar</h1>
-        <a href="#current-week">Home</a> 
+        <div class="calendar_header_actions">
+            <button type="button" class="add_btn" aria-label="Add event" onclick="document.getElementById('add_event_dialog_general').showModal()">+</button>
+            <a href="#current-week">Home</a>
+        </div>
     </div>
+    {{ add_event_dialog() }}
     <div class="days_of_week">
         {% for day in ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] %}
         <div class="day_label">{{ day }}</div>
