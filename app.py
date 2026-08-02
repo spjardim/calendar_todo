@@ -314,3 +314,6 @@ def delete_event(event_id):
     todo.session.delete(event)
     todo.session.commit()
     return redirect(url_for('index'))
+
+if __name__ == '__main__':
+    app.run()
