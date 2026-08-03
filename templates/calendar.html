@@ -218,8 +218,8 @@
             <option value="monthly">Monthly</option>
         </select>
         <br>
-        <label for="event_repeat_count_{{ day_key }}">Repeat Count:</label>
-        <input type="number" id="event_repeat_count_{{ day_key }}" name="repeat_count" min="1" value="1">
+        <label for="event_repeat_until_{{ day_key }}">Repeat Until:</label>
+        <input type="date" id="event_repeat_until_{{ day_key }}" name="repeat_until">
         <br>
         <label for="event_description_{{ day_key }}">Description:</label>
         <textarea id="event_description_{{ day_key }}" name="description"></textarea>
@@ -249,10 +249,28 @@
         <button type="submit">Save</button>
         <button type="button" onclick="document.getElementById('edit_event_dialog_{{ evt.id }}').close()">Cancel</button>
     </form>
+    {% if evt.reoccuring_rate %}
+    <button type="button" class="delete_btn"
+            onclick="document.getElementById('edit_event_dialog_{{ evt.id }}').close(); document.getElementById('delete_event_dialog_{{ evt.id }}').showModal()">Delete Event</button>
+    {% else %}
     <form method="post" action="{{ url_for('delete_event', event_id=evt.id) }}" onsubmit="return confirm('Delete this event?')">
         <button type="submit" class="delete_btn">Delete Event</button>
     </form>
+    {% endif %}
 </dialog>
+
+{% if evt.reoccuring_rate %}
+<dialog id="delete_event_dialog_{{ evt.id }}">
+    <p>Delete just <b>{{ evt.title }}</b>, or every occurrence in this series?</p>
+    <form method="post" action="{{ url_for('delete_event', event_id=evt.id) }}">
+        <button type="submit">Just This One</button>
+    </form>
+    <form method="post" action="{{ url_for('delete_event_series', series_id=evt.series_id) }}">
+        <button type="submit" class="delete_btn">All Occurrences</button>
+    </form>
+    <button type="button" onclick="document.getElementById('delete_event_dialog_{{ evt.id }}').close()">Cancel</button>
+</dialog>
+{% endif %}
 {% endmacro %}
 <div class="calendar_box">
     <div class="calendar_header">

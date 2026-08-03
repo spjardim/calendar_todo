@@ -155,18 +155,38 @@ def add_months(start_date, months):
     day = min(start_date.day, last_day_of_month)
     return start_date.replace(year=year, month=month, day=day)
 
-def generate_recurrence_dates(start_date, interval, count):
-    """Model-agnostic: given a start date, an interval, and how many occurrences
-    are wanted, return that many dates. Used by both Todo and Event creation."""
-    if interval == 'daily':
-        return [start_date + datetime.timedelta(days=i) for i in range(count)]
-    if interval == 'weekly':
-        return [start_date + datetime.timedelta(weeks=i) for i in range(count)]
-    if interval == 'bi-weekly':
-        return [start_date + datetime.timedelta(weeks=2 * i) for i in range(count)]
+def generate_recurrence_dates(start_date, interval, repeat_until):
+    """Model-agnostic: given a start date, an interval, and an end date, return
+    every occurrence from start_date through repeat_until (inclusive). Used by
+    both Todo and Event creation."""
+    if repeat_until is None:
+        return [start_date]
+
     if interval == 'monthly':
-        return [add_months(start_date, i) for i in range(count)]
-    return [start_date]
+        dates = [start_date]
+        i = 1
+        while True:
+            next_date = add_months(start_date, i)
+            if next_date > repeat_until:
+                return dates
+            dates.append(next_date)
+            i += 1
+
+    step_by_interval = {
+        'daily': datetime.timedelta(days=1),
+        'weekly': datetime.timedelta(weeks=1),
+        'bi-weekly': datetime.timedelta(weeks=2),
+    }
+    step = step_by_interval.get(interval)
+    if step is None:
+        return [start_date]
+
+    dates = [start_date]
+    next_date = start_date + step
+    while next_date <= repeat_until:
+        dates.append(next_date)
+        next_date += step
+    return dates
 
 def create_series(model, occurrence_dates, **shared_fields):
     """Create one row per date, all sharing a series_id (the first row's own id)."""
@@ -221,13 +241,14 @@ def create():
         date_str = request.form['date']
         time_str = request.form['time']
         reoccuring_rate = normalize_reoccuring_rate(request.form['reoccuring_rate'])
-        repeat_count = max(1, int(request.form.get('repeat_count') or 1))
+        repeat_until_str = request.form.get('repeat_until')
 
         date = datetime.datetime.strptime(date_str, '%Y-%m-%d') if date_str else None
         time = datetime.datetime.strptime(time_str, '%H:%M').time() if time_str else None
+        repeat_until = datetime.datetime.strptime(repeat_until_str, '%Y-%m-%d') if repeat_until_str else None
 
         if reoccuring_rate and date:
-            occurrence_dates = generate_recurrence_dates(date, reoccuring_rate, repeat_count)
+            occurrence_dates = generate_recurrence_dates(date, reoccuring_rate, repeat_until)
         else:
             occurrence_dates = [date]
 
@@ -269,6 +290,12 @@ def delete(event_id):
     todo.session.commit()
     return redirect(url_for('index'))
 
+@app.post('/series/<int:series_id>/delete/')
+def delete_todo_series(series_id):
+    Todo.query.filter_by(series_id=series_id).delete()
+    todo.session.commit()
+    return redirect(url_for('index'))
+
 @app.post('/<int:event_id>/toggle/')
 def toggle(event_id):
     event = Todo.query.get_or_404(event_id)
@@ -284,10 +311,11 @@ def create_event():
     time_str = request.form['time']
     time = datetime.datetime.strptime(time_str, '%H:%M').time() if time_str else None
     reoccuring_rate = normalize_reoccuring_rate(request.form.get('reoccuring_rate', 'none'))
-    repeat_count = max(1, int(request.form.get('repeat_count') or 1))
+    repeat_until_str = request.form.get('repeat_until')
+    repeat_until = datetime.datetime.strptime(repeat_until_str, '%Y-%m-%d') if repeat_until_str else None
 
     if reoccuring_rate:
-        occurrence_dates = generate_recurrence_dates(date, reoccuring_rate, repeat_count)
+        occurrence_dates = generate_recurrence_dates(date, reoccuring_rate, repeat_until)
     else:
         occurrence_dates = [date]
 
@@ -314,6 +342,12 @@ def edit_event(event_id):
 def delete_event(event_id):
     event = Event.query.get_or_404(event_id)
     todo.session.delete(event)
+    todo.session.commit()
+    return redirect(url_for('index'))
+
+@app.post('/events/series/<int:series_id>/delete/')
+def delete_event_series(series_id):
+    Event.query.filter_by(series_id=series_id).delete()
     todo.session.commit()
     return redirect(url_for('index'))
 

@@ -19,10 +19,15 @@
         </form>
         <button class="edit_btn" type="button" aria-label="Edit todo"
                 onclick="document.getElementById('edit_dialog_{{ item.id }}').showModal()"></button>
+        {% if item.reoccuring_rate %}
+        <button class="delete_btn" type="button" aria-label="Delete todo"
+                onclick="document.getElementById('delete_dialog_{{ item.id }}').showModal()">&times;</button>
+        {% else %}
         <form method="post" action="{{ url_for('delete', event_id=item.id) }}"
               onsubmit="return confirm('Delete this todo?')">
             <button class="delete_btn" type="submit" aria-label="Delete todo">&times;</button>
         </form>
+        {% endif %}
     </div>
 </div>
 
@@ -33,6 +38,19 @@
     <p>Repeats: {{ item.reoccuring_rate or 'None' }}</p>
     <button type="button" onclick="document.getElementById('detail_dialog_{{ item.id }}').close()">Close</button>
 </dialog>
+
+{% if item.reoccuring_rate %}
+<dialog id="delete_dialog_{{ item.id }}">
+    <p>Delete just <b>{{ item.title }}</b>, or every occurrence in this series?</p>
+    <form method="post" action="{{ url_for('delete', event_id=item.id) }}">
+        <button type="submit">Just This One</button>
+    </form>
+    <form method="post" action="{{ url_for('delete_todo_series', series_id=item.series_id) }}">
+        <button type="submit" class="delete_btn">All Occurrences</button>
+    </form>
+    <button type="button" onclick="document.getElementById('delete_dialog_{{ item.id }}').close()">Cancel</button>
+</dialog>
+{% endif %}
 
 <dialog id="edit_dialog_{{ item.id }}">
     <form method="post" action="{{ url_for('edit', event_id=item.id) }}">
@@ -88,8 +106,8 @@
 
                 </select>
                 <br>
-                <label for="todo_repeat_count">Repeat Count:</label>
-                <input type="number" id="todo_repeat_count" name="repeat_count" min="1" value="1">
+                <label for="todo_repeat_until">Repeat Until:</label>
+                <input type="date" id="todo_repeat_until" name="repeat_until">
                 <br>
                 <label for="todo_description">Description:</label>
                 <textarea id="todo_description" name="description"></textarea>
