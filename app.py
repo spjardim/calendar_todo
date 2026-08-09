@@ -1,6 +1,6 @@
 import os
 import datetime
-from flask import Flask, render_template, request, url_for, redirect
+from flask import Flask, render_template, request, url_for, redirect, jsonify
 from flask_sqlalchemy import SQLAlchemy
 
 from sqlalchemy.sql import func
@@ -104,6 +104,23 @@ class Event(todo.Model):
 
 with app.app_context():
     todo.create_all()
+
+data_version = 0
+
+@app.after_request
+def bump_data_version(response):
+    global data_version
+    if request.method == 'POST' and response.status_code < 400:
+        data_version += 1
+    return response
+
+@app.context_processor
+def inject_data_version():
+    return {'data_version': data_version}
+
+@app.get('/api/version')
+def api_version():
+    return jsonify(version=data_version)
 
 def get_weekday(date):
     if date is None:

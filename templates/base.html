@@ -347,11 +347,48 @@
             font-size: 0.85em;
         }
 
+        .refresh_btn {
+            position: fixed;
+            top: 16px;
+            right: 16px;
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            border: 1px solid var(--color-border);
+            background-color: var(--color-surface);
+            color: var(--color-text);
+            font-size: 1.3em;
+            line-height: 1;
+            cursor: pointer;
+            box-shadow: var(--shadow);
+            z-index: 1000;
+        }
+
+        .refresh_btn:hover {
+            background-color: var(--color-surface-alt);
+        }
+
     </style>
 </head>
 <body>
+    <button type="button" class="refresh_btn" aria-label="Refresh" title="Refresh" onclick="location.reload()">&#8635;</button>
     <div class="content">
         {% block content %} {% endblock %}
     </div>
+    <script>
+        (function () {
+            var knownVersion = {{ data_version }};
+            setInterval(function () {
+                fetch('/api/version')
+                    .then(function (r) { return r.json(); })
+                    .then(function (data) {
+                        if (data.version !== knownVersion && !document.querySelector('dialog[open]')) {
+                            location.reload();
+                        }
+                    })
+                    .catch(function () {});
+            }, 60000);
+        })();
+    </script>
 </body>
 </html>

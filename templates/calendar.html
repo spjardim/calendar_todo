@@ -134,6 +134,13 @@
         margin-bottom: 8px;
     }
 
+    .day_date {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+    }
+
     .day_add_btn {
         width: 20px;
         height: 20px;
@@ -188,6 +195,35 @@
     .day_event:hover {
         background-color: var(--color-cal-dark);
         color: var(--color-surface);
+    }
+
+    /* Touchscreens (e.g. Surface Pro kiosk): bigger tap targets, bigger text,
+       taller day boxes, and more width handed over from the todo column. */
+    @media (pointer: coarse) {
+        .calendar_box {
+            --visible-rows: 3;
+            flex: 3;
+        }
+
+        .day_date {
+            font-size: 1.05em;
+        }
+
+        .day_add_btn {
+            width: 32px;
+            height: 32px;
+            font-size: 1.1em;
+        }
+
+        .day_todo,
+        .day_event {
+            font-size: 0.95em;
+            padding: 5px 8px;
+        }
+
+        .day_content {
+            gap: 6px;
+        }
     }
 </style>
 
@@ -294,7 +330,7 @@
             {% set day_key = day.strftime('%Y%m%d') %}
             <div class="calendar_day{% if day == today %} today{% endif %}{% if day < today %} past{% endif %}">
                 <div class="day_banner">
-                    <div> {{ day.strftime('%b') }} {{ day.day }}, {{ day.strftime('%y') }} </div>
+                    <div class="day_date">{{ day.strftime('%b') }} {{ day.day }}</div>
                     <div>
                         <button class="day_add_btn" type="button" aria-label="Add event"
                                 onclick="document.getElementById('add_event_dialog_{{ day_key }}').showModal()">+</button>
