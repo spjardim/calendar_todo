@@ -9,6 +9,8 @@ RUN pip install -r requirements.txt
 COPY . .
 
 ENV DATABASE_PATH=/app/data/database.db
+# Decides what "today" is. Override in docker compose if the household moves.
+ENV TZ=America/New_York
 
 EXPOSE 5000
 

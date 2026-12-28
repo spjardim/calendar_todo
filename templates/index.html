@@ -1,90 +1,166 @@
 {% extends 'base.html' %}
 {% block content %}
-<link href="https://maxcdn.bootstrapcdn.com/font-awesome/4.7.0/css/font-awesome.min.css" rel="stylesheet"/>
 
 {% macro todo_item(item) %}
-<div class="todo_item">
+{% set overdue = item.date and item.date.date() < today %}
+<div class="todo_item{% if overdue %} overdue{% endif %}">
     <div class="todo_item_info">
-        <button type="button" class="todo_item_title_btn"
-                onclick="document.getElementById('detail_dialog_{{ item.id }}').showModal()">
+        <button type="button" class="todo_item_title_btn" onclick="openTodo({{ item.id }})">
             <span class="todo_item_title">{{ item.title }}</span>
         </button>
         {% if item.date %}
-        <span class="todo_item_when">{{ item.date.date() }}{% if item.time %} {{ item.time }}{% endif %}</span>
+        <span class="todo_item_when">{% if overdue %}Overdue · {% endif %}{{ item.date|nice_date }}{% if item.time %} · {{ item.time|nice_time }}{% endif %}</span>
         {% endif %}
     </div>
     <div class="todo_item_controls">
         <form method="post" action="{{ url_for('toggle', event_id=item.id) }}">
-            <input type="checkbox" name="done" {% if item.done %}checked{% endif %} onchange="this.form.submit()">
+            <input type="checkbox" name="done" aria-label="Mark done" onchange="this.form.submit()">
         </form>
-        <button class="edit_btn" type="button" aria-label="Edit todo"
-                onclick="document.getElementById('edit_dialog_{{ item.id }}').showModal()"></button>
-        {% if item.reoccuring_rate %}
-        <button class="delete_btn" type="button" aria-label="Delete todo"
-                onclick="document.getElementById('delete_dialog_{{ item.id }}').showModal()">&times;</button>
-        {% else %}
-        <form method="post" action="{{ url_for('delete', event_id=item.id) }}"
-              onsubmit="return confirm('Delete this todo?')">
-            <button class="delete_btn" type="submit" aria-label="Delete todo">&times;</button>
-        </form>
-        {% endif %}
+        <button class="edit_btn" type="button" aria-label="Edit todo" onclick="editTodo({{ item.id }})">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm17.71-10.21a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+        </button>
+        <button class="delete_btn" type="button" aria-label="Delete todo" onclick="deleteTodo({{ item.id }})">&times;</button>
     </div>
 </div>
-
-<dialog id="detail_dialog_{{ item.id }}">
-    <h2>{{ item.title }}</h2>
-    {% if item.date %}<p>{{ item.date.date() }}{% if item.time %} {{ item.time }}{% endif %}</p>{% endif %}
-    <p>{{ item.description }}</p>
-    <p>Repeats: {{ item.reoccuring_rate or 'None' }}</p>
-    <button type="button" onclick="document.getElementById('detail_dialog_{{ item.id }}').close()">Close</button>
-</dialog>
-
-{% if item.reoccuring_rate %}
-<dialog id="delete_dialog_{{ item.id }}">
-    <p>Delete just <b>{{ item.title }}</b>, or every occurrence in this series?</p>
-    <form method="post" action="{{ url_for('delete', event_id=item.id) }}">
-        <button type="submit">Just This One</button>
-    </form>
-    <form method="post" action="{{ url_for('delete_todo_series', series_id=item.series_id) }}">
-        <button type="submit" class="delete_btn">All Occurrences</button>
-    </form>
-    <button type="button" onclick="document.getElementById('delete_dialog_{{ item.id }}').close()">Cancel</button>
-</dialog>
-{% endif %}
-
-<dialog id="edit_dialog_{{ item.id }}">
-    <form method="post" action="{{ url_for('edit', event_id=item.id) }}">
-        <label for="edit_title_{{ item.id }}">Title:</label>
-        <input type="text" id="edit_title_{{ item.id }}" name="title" value="{{ item.title }}" required>
-        <br>
-        <label for="edit_date_{{ item.id }}">Date:</label>
-        <input type="date" id="edit_date_{{ item.id }}" name="date"
-               value="{{ item.date.strftime('%Y-%m-%d') if item.date else '' }}">
-        <br>
-        <label for="edit_time_{{ item.id }}">Time:</label>
-        <input type="time" id="edit_time_{{ item.id }}" name="time"
-               value="{{ item.time.strftime('%H:%M') if item.time else '' }}">
-        <br>
-        <label for="edit_reoccuring_rate_{{ item.id }}">Reoccuring Rate:</label>
-        <select id="edit_reoccuring_rate_{{ item.id }}" name="reoccuring_rate">
-            <option value="none" {% if not item.reoccuring_rate %}selected{% endif %}>None</option>
-            <option value="daily" {% if item.reoccuring_rate == 'daily' %}selected{% endif %}>Daily</option>
-            <option value="weekly" {% if item.reoccuring_rate == 'weekly' %}selected{% endif %}>Weekly</option>
-            <option value="bi-weekly" {% if item.reoccuring_rate == 'bi-weekly' %}selected{% endif %}>Bi-Weekly</option>
-            <option value="monthly" {% if item.reoccuring_rate == 'monthly' %}selected{% endif %}>Monthly</option>
-        </select>
-        <br>
-        <label for="edit_description_{{ item.id }}">Description:</label>
-        <textarea id="edit_description_{{ item.id }}" name="description">{{ item.description }}</textarea>
-        <br>
-        <button type="submit">Save</button>
-        <button type="button" onclick="document.getElementById('edit_dialog_{{ item.id }}').close()">Cancel</button>
-    </form>
-</dialog>
 {% endmacro %}
 
-<div class="dashboard">
+{# One set of todo dialogs, filled in by script, shared by the todo list and the calendar. #}
+<dialog id="todo_detail_dialog">
+    <h2 data-field="title"></h2>
+    <p data-field="when"></p>
+    <p class="dialog_description" data-field="description"></p>
+    <p data-field="repeats"></p>
+    <form method="post" class="todo_done_form">
+        <button type="submit">Mark Done</button>
+    </form>
+    <button type="button" onclick="editTodo(currentTodoId)">Edit</button>
+    <button type="button" onclick="this.closest('dialog').close()">Close</button>
+</dialog>
+
+<dialog id="todo_edit_dialog">
+    <form method="post">
+        <label for="edit_todo_title">Title:</label>
+        <input type="text" id="edit_todo_title" name="title" required>
+        <br>
+        <label for="edit_todo_date">Date:</label>
+        <input type="date" id="edit_todo_date" name="date">
+        <br>
+        <label for="edit_todo_time">Time:</label>
+        <input type="time" id="edit_todo_time" name="time">
+        <br>
+        <label for="edit_todo_rate">Reoccuring Rate:</label>
+        <select id="edit_todo_rate" name="reoccuring_rate">
+            <option value="none">None</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="bi-weekly">Bi-Weekly</option>
+            <option value="monthly">Monthly</option>
+        </select>
+        <br>
+        <label for="edit_todo_repeat_until">Repeat Until:</label>
+        <input type="date" id="edit_todo_repeat_until" name="repeat_until">
+        <br>
+        <label for="edit_todo_description">Description:</label>
+        <textarea id="edit_todo_description" name="description"></textarea>
+        <br>
+        <div data-show="one-off">
+            <p class="dialog_note">Leave Repeat Until blank to repeat forever.</p>
+            <button type="submit">Save</button>
+        </div>
+        <div data-show="series">
+            <p class="dialog_note">Leave Repeat Until blank to repeat forever. Changes to the repeat settings apply to all occurrences.</p>
+            <button type="submit" name="scope" value="one">Save This One</button>
+            <button type="submit" name="scope" value="all">Save All</button>
+        </div>
+        <button type="button" onclick="this.closest('dialog').close()">Cancel</button>
+    </form>
+</dialog>
+
+<dialog id="todo_delete_dialog">
+    <div data-show="one-off">
+        <p>Delete <b data-field="title"></b>?</p>
+        <form method="post" class="todo_delete_form">
+            <button type="submit" class="delete_btn">Delete</button>
+        </form>
+    </div>
+    <div data-show="series">
+        <p>Delete just <b data-field="title"></b>, or every occurrence in this series?</p>
+        <form method="post" class="todo_delete_form">
+            <button type="submit">Just This One</button>
+        </form>
+        <form method="post" class="todo_delete_series_form">
+            <button type="submit" class="delete_btn">All Occurrences</button>
+        </form>
+    </div>
+    <button type="button" onclick="this.closest('dialog').close()">Cancel</button>
+</dialog>
+
+<script>
+    var TODOS = {{ todo_data|tojson }};
+    var currentTodoId = null;
+
+    function showTodoDialog(dialogId, id) {
+        var todo = TODOS[id];
+        var dialog = document.getElementById(dialogId);
+        currentTodoId = id;
+        dialog.querySelectorAll('[data-field]').forEach(function (el) {
+            el.textContent = todo[el.dataset.field] || '';
+        });
+        var isSeries = !!todo.delete_series_url;
+        dialog.querySelectorAll('[data-show]').forEach(function (el) {
+            el.hidden = (el.dataset.show === 'series') !== isSeries;
+        });
+        document.querySelectorAll('dialog[open]').forEach(function (d) { d.close(); });
+        dialog.showModal();
+        return {todo: todo, dialog: dialog};
+    }
+
+    function openTodo(id) {
+        var d = showTodoDialog('todo_detail_dialog', id);
+        var when = d.dialog.querySelector('[data-field=when]');
+        when.textContent = (d.todo.overdue ? 'Overdue · ' : '') + d.todo.when;
+        when.hidden = !d.todo.when;
+        d.dialog.querySelector('[data-field=description]').hidden = !d.todo.description;
+        d.dialog.querySelector('[data-field=repeats]').textContent =
+            d.todo.rate ? 'Repeats ' + d.todo.rate + (d.todo.repeat_until ? ' until ' + d.todo.repeat_until : '') : '';
+        d.dialog.querySelector('.todo_done_form').action = d.todo.toggle_url;
+    }
+
+    function editTodo(id) {
+        var d = showTodoDialog('todo_edit_dialog', id);
+        var form = d.dialog.querySelector('form');
+        form.action = d.todo.edit_url;
+        // form.elements, not form.title: a form's own title attribute shadows an input named "title".
+        var fields = form.elements;
+        fields.namedItem('title').value = d.todo.title;
+        fields.namedItem('date').value = d.todo.date;
+        fields.namedItem('time').value = d.todo.time;
+        fields.namedItem('reoccuring_rate').value = d.todo.rate || 'none';
+        fields.namedItem('repeat_until').value = d.todo.repeat_until;
+        fields.namedItem('description').value = d.todo.description;
+    }
+
+    function deleteTodo(id) {
+        var d = showTodoDialog('todo_delete_dialog', id);
+        d.dialog.querySelectorAll('.todo_delete_form').forEach(function (f) { f.action = d.todo.delete_url; });
+        d.dialog.querySelector('.todo_delete_series_form').action = d.todo.delete_series_url;
+    }
+</script>
+
+<div class="dashboard" id="dashboard">
+    <script>
+        // Remembered per device, and applied before anything is drawn so it doesn't flicker.
+        function setTodosCollapsed(collapsed) {
+            document.getElementById('dashboard').classList.toggle('todos_collapsed', collapsed);
+            try { localStorage.setItem('todos_collapsed', collapsed ? '1' : ''); } catch (e) {}
+        }
+        try { setTodosCollapsed(localStorage.getItem('todos_collapsed') === '1'); } catch (e) {}
+    </script>
     <div class="todo_box">
+        <button type="button" class="todo_rail" aria-label="Show todos" title="Show todos" onclick="setTodosCollapsed(false)">
+            <span aria-hidden="true">&raquo;</span>
+            <span class="todo_rail_label">Todos</span>
+        </button>
         <dialog id="add_todo_dialog">
             <form method="post" action="{{ url_for('create') }}">
                 <label for="todo_title">Title:</label>
@@ -112,14 +188,17 @@
                 <label for="todo_description">Description:</label>
                 <textarea id="todo_description" name="description"></textarea>
                 <br>
+                <p class="dialog_note">Leave Repeat Until blank to repeat forever.</p>
                 <button type="submit">Add Todo</button>
                 <button type="button" onclick="document.getElementById('add_todo_dialog').close()">Cancel</button>
             </form>
         </dialog>
         <div class="todo_header">
             <h1>Todos</h1>
-            <button type="button" class="add_btn" aria-label="Add todo" onclick="document.getElementById('add_todo_dialog').showModal()">+</button>
-
+            <div class="todo_header_actions">
+                <button type="button" class="add_btn" aria-label="Add todo" onclick="document.getElementById('add_todo_dialog').showModal()">+</button>
+                <button type="button" class="add_btn" aria-label="Hide todos" title="Hide todos" onclick="setTodosCollapsed(true)">&laquo;</button>
+            </div>
         </div>
         <div class="upcoming">
             <h2 class="todo_sub_headers"> Upcoming </h2>
@@ -140,4 +219,21 @@
     </div>
     {% include 'calendar.html' %}
 </div>
+
+{% if undo_todo %}
+<div class="undo_toast" id="undo_toast" role="status">
+    <span>Done: <b>{{ undo_todo.title }}</b></span>
+    <form method="post" action="{{ url_for('toggle', event_id=undo_todo.id) }}">
+        <button type="submit">Undo</button>
+    </form>
+</div>
+<script>
+    // Drop ?undo= from the address so a reload (manual or from polling) doesn't bring the toast back.
+    history.replaceState(null, '', '{{ url_for('index', date=focus_date.isoformat()) if focus_date else url_for('index') }}');
+    setTimeout(function () {
+        var toast = document.getElementById('undo_toast');
+        if (toast) { toast.remove(); }
+    }, 10000);
+</script>
+{% endif %}
 {% endblock %}

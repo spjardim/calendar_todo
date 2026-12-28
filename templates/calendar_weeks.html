@@ -1,0 +1,31 @@
+{# Week rows, used both for the first page load and for weeks fetched while scrolling. #}
+{% from 'calendar_dialogs.html' import add_event_dialog, event_edit_dialog %}
+{% for week in weeks %}
+<div class="calendar_week" data-week="{{ week[0].isoformat() }}"{% if focus_week_index is defined and loop.index0 == focus_week_index %} id="focus-week" {% endif %}>
+    {% for day in week %}
+    {% set day_key = day.strftime('%Y%m%d') %}
+    <div class="calendar_day{% if day == today %} today{% endif %}{% if day < today %} past{% endif %}{% if day == focus_date %} focus{% endif %}">
+        <div class="day_banner">
+            <div class="day_date">{{ day.strftime('%b') }} {{ day.day }}</div>
+            <div>
+                <button class="day_add_btn" type="button" aria-label="Add event"
+                        onclick="document.getElementById('add_event_dialog_{{ day_key }}').showModal()">+</button>
+            </div>
+        </div>
+        <div class="day_content">
+            {% for todo in todos_by_date.get(day, []) %}
+            <button type="button" class="day_todo" onclick="openTodo({{ todo.id }})">{{ todo.title }}</button>
+            {% endfor %}
+            {% for evt in events_by_date.get(day, []) %}
+            <button type="button" class="day_event"
+                    onclick="document.getElementById('edit_event_dialog_{{ evt.id }}').showModal()">{{ evt.title }}</button>
+            {% endfor %}
+        </div>
+    </div>
+    {{ add_event_dialog(day) }}
+    {% for evt in events_by_date.get(day, []) %}
+    {{ event_edit_dialog(evt) }}
+    {% endfor %}
+    {% endfor %}
+</div>
+{% endfor %}

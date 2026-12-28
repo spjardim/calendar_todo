@@ -1,8 +1,12 @@
 import os
 import datetime
-from flask import Flask, render_template, request, url_for, redirect, jsonify
+from urllib.parse import urlparse, parse_qsl
+from zoneinfo import ZoneInfo
+from flask import Flask, abort, render_template, request, url_for, redirect, jsonify
 from flask_sqlalchemy import SQLAlchemy
 
+from sqlalchemy import inspect, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.sql import func
 
 
@@ -16,6 +20,22 @@ app.config['SQLALCHEMY_DATABASE_URI'] = f'sqlite:///{db_path}'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 todo = SQLAlchemy(app)
+
+# "Today" must be the household's day, not the server's (Docker defaults to UTC).
+# Set TZ (e.g. America/New_York) in the Dockerfile or compose file.
+LOCAL_TZ = ZoneInfo(os.environ['TZ']) if os.environ.get('TZ') else None
+
+# Series with no end date are filled in this far ahead, and topped up as time passes.
+OPEN_SERIES_HORIZON_DAYS = 365
+OPEN_SERIES_TOP_UP_DAYS = 30
+
+
+def local_today():
+    return datetime.datetime.now(LOCAL_TZ).date()
+
+
+def start_of_day(day):
+    return datetime.datetime.combine(day, datetime.time())
 
 
 class Todo(todo.Model):
@@ -31,59 +51,18 @@ class Todo(todo.Model):
     done = todo.Column(todo.Boolean, default=False, nullable=False)
 
     series_id = todo.Column(todo.Integer, nullable=True)
+    # None with a reoccuring_rate means the series repeats forever.
+    repeat_until = todo.Column(todo.DateTime(timezone=True), nullable=True)
 
     # bio = todo.Column(todo.Text)
 
     def __repr__(self):
         return f'<ID: {self.id} Title: {self.title} Description: {self.description} Date: {self.date} Time: {self.time} Reoccuring_Rate: {self.reoccuring_rate}>'
 
-    def __eq__(self, other):
-        return self.id == other.id
 
-    def __ne__(self, other):
-        return self.id != other.id
-    
-    def __lt__(self, other):
-        if self.date != other.date:
-            return self.date < other.date
-
-        if self.time is None and other.time is None:
-            return self.id < other.id
-
-        if self.time is None:
-            return False
-
-        if other.time is None:
-            return True
-
-        if self.time != other.time:
-            return self.time < other.time
-
-        return self.id < other.id
-    
-    def __le__(self, other):
-        return self < other or self == other
-
-    def __gt__(self, other):
-        if self.date != other.date:
-            return self.date > other.date
-
-        if self.time is None and other.time is None:
-            return self.id > other.id
-
-        if self.time is None:
-            return False
-
-        if other.time is None:
-            return True
-
-        if self.time != other.time:
-            return self.time > other.time
-
-        return self.id > other.id
-
-    def __ge__(self, other):
-        return self > other or self == other
+def todo_sort_key(t):
+    """Soonest first; on the same day, timed todos before untimed ones."""
+    return (t.date, t.time is None, t.time or datetime.time.min, t.id)
 
 
 class Event(todo.Model):
@@ -97,30 +76,82 @@ class Event(todo.Model):
     reoccuring_rate = todo.Column(todo.String(100), nullable=True)
 
     series_id = todo.Column(todo.Integer, nullable=True)
+    # None with a reoccuring_rate means the series repeats forever.
+    repeat_until = todo.Column(todo.DateTime(timezone=True), nullable=True)
 
     def __repr__(self):
         return f'<Event {self.id} {self.title} {self.date} {self.time}>'
 
 
+def add_missing_columns():
+    """create_all() never alters existing tables, so add repeat_until by hand.
+    Existing multi-row series get their last date as the end date. A one-row
+    "series" was created by the old bug where a blank end date meant one
+    occurrence, so it is left open-ended and will now actually repeat."""
+    for table in ('todo', 'event'):
+        columns = {c['name'] for c in inspect(todo.engine).get_columns(table)}
+        if 'repeat_until' in columns:
+            continue
+        try:
+            with todo.engine.begin() as conn:
+                conn.execute(text(f'ALTER TABLE {table} ADD COLUMN repeat_until DATETIME'))
+        except OperationalError as error:
+            # Another worker process got there first.
+            if 'duplicate column' not in str(error):
+                raise
+        with todo.engine.begin() as conn:
+            conn.execute(text(f'''
+                UPDATE {table} SET repeat_until = (
+                    SELECT MAX(s.date) FROM {table} s WHERE s.series_id = {table}.series_id)
+                WHERE series_id IS NOT NULL
+                  AND (SELECT COUNT(*) FROM {table} s WHERE s.series_id = {table}.series_id) > 1
+            '''))
+
+
 with app.app_context():
     todo.create_all()
+    add_missing_columns()
 
-data_version = 0
-
-@app.after_request
-def bump_data_version(response):
-    global data_version
-    if request.method == 'POST' and response.status_code < 400:
-        data_version += 1
-    return response
+def data_version():
+    """Changes whenever the database is written to, by any worker process,
+    and survives restarts. A string, because JavaScript numbers can't hold
+    a nanosecond timestamp exactly."""
+    return str(os.stat(db_path).st_mtime_ns)
 
 @app.context_processor
 def inject_data_version():
-    return {'data_version': data_version}
+    return {'data_version': data_version(), 'server_today': local_today().isoformat()}
 
 @app.get('/api/version')
 def api_version():
-    return jsonify(version=data_version)
+    # today lets open pages notice midnight and reload onto the new day.
+    return jsonify(version=data_version(), today=local_today().isoformat())
+
+@app.template_filter('nice_time')
+def nice_time(value):
+    """15:00 -> '3:00 PM'."""
+    return f"{value.hour % 12 or 12}:{value.minute:02d} {'AM' if value.hour < 12 else 'PM'}"
+
+@app.template_filter('nice_date')
+def nice_date(value):
+    """'Today', 'Tomorrow', 'Yesterday', else 'Sun, Dec 27' (plus the year if it isn't this year)."""
+    day = value.date() if isinstance(value, datetime.datetime) else value
+    today = local_today()
+    relative = {0: 'Today', 1: 'Tomorrow', -1: 'Yesterday'}.get((day - today).days)
+    if relative:
+        return relative
+    text_date = f"{day.strftime('%a, %b')} {day.day}"
+    return text_date if day.year == today.year else f'{text_date}, {day.year}'
+
+def back_to_page(**params):
+    """Redirect after a form post to the calendar view the user was on, keeping
+    its ?date= so jumping ahead and then adding something doesn't snap back."""
+    referrer = urlparse(request.referrer or '')
+    if referrer.netloc == request.host:
+        view_date = dict(parse_qsl(referrer.query)).get('date')
+        if view_date:
+            params.setdefault('date', view_date)
+    return redirect(url_for('index', **params))
 
 def get_weekday(date):
     if date is None:
@@ -136,23 +167,59 @@ def get_start_of_week(date):
     start_of_week = date - datetime.timedelta(days=weekday)
     return start_of_week
 
-def build_weeks():
-    weeks = []
-    for i in range(-4 * 7, 4 * 7 + 1):
-        week_start = get_start_of_week(datetime.datetime.today().date()) + datetime.timedelta(weeks=i)
-        weeks.append([day for day in (week_start + datetime.timedelta(days=d) for d in range(7))])
-    return weeks
+# How much the page starts with; scrolling near either end fetches more.
+CALENDAR_WEEKS_EACH_SIDE = 28
+MAX_WEEKS_PER_REQUEST = 520
+
+def build_weeks(first_day, count):
+    """`count` weeks of seven days, starting with the week containing first_day."""
+    start = get_start_of_week(first_day)
+    return [[start + datetime.timedelta(weeks=w, days=d) for d in range(7)] for w in range(count)]
+
+def build_weeks_around(center):
+    """The weeks the calendar starts with: CALENDAR_WEEKS_EACH_SIDE either side
+    of the week containing `center`. The middle week is the one scrolled to."""
+    return build_weeks(center - datetime.timedelta(weeks=CALENDAR_WEEKS_EACH_SIDE),
+                       2 * CALENDAR_WEEKS_EACH_SIDE + 1)
+
+def current_occurrence_dates():
+    """For each repeating todo series, the date of its current occurrence: the
+    latest one on or before today. Occurrences before it were missed and are
+    skipped (hidden, not deleted), so a missed daily todo doesn't pile up."""
+    rows = (todo.session.query(Todo.series_id, func.max(Todo.date))
+            .filter(Todo.series_id != None,
+                    Todo.reoccuring_rate != None,
+                    Todo.reoccuring_rate != '',
+                    Todo.date <= start_of_day(local_today()))
+            .group_by(Todo.series_id)
+            .all())
+    return dict(rows)
+
+def open_dated_todos():
+    """Not-done todos with a date, minus skipped missed occurrences, soonest first."""
+    current = current_occurrence_dates()
+    todos = [t for t in Todo.query.filter(Todo.date != None, Todo.done == False).all()
+             if not (t.reoccuring_rate and t.series_id in current and t.date < current[t.series_id])]
+    return sorted(todos, key=todo_sort_key)
+
+def calendar_day_sort_key(item):
+    """Within a calendar day: all-day items first, then by time."""
+    return (item.time is not None, item.time or datetime.time.min, item.id)
 
 def build_todos_by_date():
     todos_by_date = {}
-    for t in Todo.query.filter(Todo.date != None, Todo.done == False).all():
+    for t in open_dated_todos():
         todos_by_date.setdefault(t.date.date(), []).append(t)
+    for todos in todos_by_date.values():
+        todos.sort(key=calendar_day_sort_key)
     return todos_by_date
 
 def build_events_by_date():
     events_by_date = {}
     for e in Event.query.all():
         events_by_date.setdefault(e.date.date(), []).append(e)
+    for events in events_by_date.values():
+        events.sort(key=calendar_day_sort_key)
     return events_by_date
 
 def normalize_reoccuring_rate(raw_value):
@@ -172,38 +239,45 @@ def add_months(start_date, months):
     day = min(start_date.day, last_day_of_month)
     return start_date.replace(year=year, month=month, day=day)
 
-def generate_recurrence_dates(start_date, interval, repeat_until):
-    """Model-agnostic: given a start date, an interval, and an end date, return
-    every occurrence from start_date through repeat_until (inclusive). Used by
-    both Todo and Event creation."""
-    if repeat_until is None:
-        return [start_date]
+STEP_BY_INTERVAL = {
+    'daily': datetime.timedelta(days=1),
+    'weekly': datetime.timedelta(weeks=1),
+    'bi-weekly': datetime.timedelta(weeks=2),
+}
 
-    if interval == 'monthly':
-        dates = [start_date]
-        i = 1
-        while True:
+def open_series_horizon():
+    return start_of_day(local_today() + datetime.timedelta(days=OPEN_SERIES_HORIZON_DAYS))
+
+def generate_recurrence_dates(start_date, interval, repeat_until, after=None):
+    """Model-agnostic: every occurrence of `interval` from start_date through
+    repeat_until (inclusive). No repeat_until means the series never ends, so
+    dates run out to the open-series horizon instead. With `after`, only dates
+    later than it are returned (used to top up a series that already exists).
+    Used by both Todo and Event."""
+    if interval != 'monthly' and interval not in STEP_BY_INTERVAL:
+        return [] if after else [start_date]
+
+    end = repeat_until if repeat_until is not None else max(open_series_horizon(), start_date)
+    dates = []
+    i = 0
+    while True:
+        if interval == 'monthly':
             next_date = add_months(start_date, i)
-            if next_date > repeat_until:
-                return dates
+        else:
+            next_date = start_date + STEP_BY_INTERVAL[interval] * i
+        if next_date > end:
+            break
+        if after is None or next_date > after:
             dates.append(next_date)
-            i += 1
+        i += 1
 
-    step_by_interval = {
-        'daily': datetime.timedelta(days=1),
-        'weekly': datetime.timedelta(weeks=1),
-        'bi-weekly': datetime.timedelta(weeks=2),
-    }
-    step = step_by_interval.get(interval)
-    if step is None:
-        return [start_date]
-
-    dates = [start_date]
-    next_date = start_date + step
-    while next_date <= repeat_until:
-        dates.append(next_date)
-        next_date += step
+    if after is None and not dates:
+        dates = [start_date]
     return dates
+
+def add_occurrences(model, series_id, occurrence_dates, **fields):
+    for occurrence_date in occurrence_dates:
+        todo.session.add(model(date=occurrence_date, series_id=series_id, **fields))
 
 def create_series(model, occurrence_dates, **shared_fields):
     """Create one row per date, all sharing a series_id (the first row's own id)."""
@@ -217,9 +291,41 @@ def create_series(model, occurrence_dates, **shared_fields):
         row.series_id = series_id
     todo.session.commit()
 
+def top_up_open_series():
+    """Keep never-ending series filled out to the horizon. Runs on page load,
+    but only writes when a series is within OPEN_SERIES_TOP_UP_DAYS of its
+    last generated occurrence. Every row of a series shares its rate and
+    repeat_until, so rows can be filtered on them directly."""
+    threshold = open_series_horizon() - datetime.timedelta(days=OPEN_SERIES_TOP_UP_DAYS)
+    changed = False
+    for model in (Todo, Event):
+        running_low = (todo.session.query(model.series_id, func.min(model.date), func.max(model.date))
+                       .filter(model.series_id != None,
+                               model.date != None,
+                               model.reoccuring_rate != None,
+                               model.reoccuring_rate != '',
+                               model.repeat_until == None)
+                       .group_by(model.series_id)
+                       .having(func.max(model.date) < threshold)
+                       .all())
+        for series_id, first_date, last_date in running_low:
+            last = model.query.filter_by(series_id=series_id, date=last_date).first()
+            # The rule is anchored on the first occurrence so monthly series keep
+            # their day of the month (a 31st doesn't drift to the 28th after February).
+            # A series that went stale is only refilled from today on, so it doesn't
+            # spring a pile of overdue past occurrences.
+            fill_after = max(last_date, start_of_day(local_today()) - datetime.timedelta(days=1))
+            new_dates = generate_recurrence_dates(first_date, last.reoccuring_rate, None, after=fill_after)
+            add_occurrences(model, series_id, new_dates, title=last.title, description=last.description,
+                            time=last.time, reoccuring_rate=last.reoccuring_rate, repeat_until=None)
+            changed = changed or bool(new_dates)
+    if changed:
+        todo.session.commit()
+
 def filter_to_next_occurrence(todos):
-    """Todos already sorted soonest-first. Non-recurring todos always show;
-    for a recurring series, only the earliest not-done occurrence shows."""
+    """Todos already sorted soonest-first, with missed occurrences already
+    skipped. Non-recurring todos always show; for a recurring series, only the
+    earliest not-done occurrence shows (today's, or the next one if today's is done)."""
     result = []
     seen_series = set()
     for t in todos:
@@ -230,143 +336,234 @@ def filter_to_next_occurrence(todos):
             seen_series.add(t.series_id)
     return result
 
+def parse_form_date(value):
+    return datetime.datetime.strptime(value, '%Y-%m-%d') if value else None
+
+def parse_form_time(value):
+    return datetime.datetime.strptime(value, '%H:%M').time() if value else None
+
+def series_rows(model, row):
+    if row.series_id is None:
+        return [row]
+    return model.query.filter_by(series_id=row.series_id).order_by(model.date).all()
+
+def reschedule(model, row, new_date, rate, repeat_until):
+    """Re-plan a series from `row` onward with a new repeat rule. Occurrences
+    before `row` are kept as a finished series of their own; `row` and
+    everything after it are replaced by a fresh run starting at new_date.
+    A rate of None turns `row` into a one-off."""
+    old_rows = series_rows(model, row)
+    earlier = [r for r in old_rows if r.id != row.id and r.date < row.date]
+    for r in old_rows:
+        if r.id != row.id and r.date >= row.date:
+            todo.session.delete(r)
+
+    if earlier:
+        # If row was the series' first occurrence, its id can't stay the old series' id.
+        earlier_series_id = earlier[0].id if row.series_id == row.id else row.series_id
+        earlier_end = max(r.date for r in earlier)
+        for r in earlier:
+            r.series_id = earlier_series_id
+            r.repeat_until = earlier_end
+
+    row.date = new_date
+    row.reoccuring_rate = rate
+    row.repeat_until = repeat_until if rate else None
+    row.series_id = row.id
+    if rate:
+        later_dates = generate_recurrence_dates(new_date, rate, repeat_until)[1:]
+        add_occurrences(model, row.id, later_dates, title=row.title, description=row.description,
+                        time=row.time, reoccuring_rate=rate, repeat_until=repeat_until)
+
+def apply_edit(model, row, form):
+    """Shared by todo and event edits. A one-off is simply updated (or turned
+    into a series if a repeat rate was picked). For a recurring item, scope
+    'one' changes only this occurrence; scope 'all' changes every occurrence.
+    A changed repeat rule re-plans the series from this occurrence on."""
+    title = form['title']
+    description = form['description']
+    new_date = parse_form_date(form['date'])
+    new_time = parse_form_time(form['time'])
+    rate = (normalize_reoccuring_rate(form['reoccuring_rate'])
+            if 'reoccuring_rate' in form else (row.reoccuring_rate or None))
+    repeat_until = parse_form_date(form['repeat_until']) if 'repeat_until' in form else row.repeat_until
+    if new_date is None or rate is None:
+        # Only a dated item can repeat.
+        rate, repeat_until = None, None
+    scope = form.get('scope', 'one')
+
+    # Older rows store "no repeat" as '' rather than NULL.
+    old_rate = row.reoccuring_rate or None
+    is_series = old_rate is not None
+    schedule_changed = rate != old_rate or (rate is not None and repeat_until != row.repeat_until)
+
+    # Repeat-rule changes always go to the whole series, whichever button was pressed.
+    if is_series and scope == 'one' and not schedule_changed:
+        row.title, row.description, row.date, row.time = title, description, new_date, new_time
+    elif is_series or schedule_changed:
+        rows = series_rows(model, row)
+        for r in rows:
+            r.title, r.description, r.time = title, description, new_time
+        if schedule_changed:
+            reschedule(model, row, new_date, rate, repeat_until)
+        elif new_date != row.date:
+            shift = new_date - row.date
+            for r in rows:
+                r.date += shift
+    else:
+        row.title, row.description, row.date, row.time = title, description, new_date, new_time
+
+    todo.session.commit()
+
+def todo_payload(t):
+    """What the shared todo dialogs need to show and edit one todo."""
+    rate = t.reoccuring_rate or ''
+    when = ''
+    if t.date:
+        when = nice_date(t.date) + (f' · {nice_time(t.time)}' if t.time else '')
+    return {
+        'title': t.title,
+        'description': t.description,
+        'date': t.date.strftime('%Y-%m-%d') if t.date else '',
+        'time': t.time.strftime('%H:%M') if t.time else '',
+        'when': when,
+        'overdue': bool(t.date and t.date.date() < local_today()),
+        'rate': rate,
+        'repeat_until': t.repeat_until.strftime('%Y-%m-%d') if t.repeat_until else '',
+        'toggle_url': url_for('toggle', event_id=t.id),
+        'edit_url': url_for('edit', event_id=t.id),
+        'delete_url': url_for('delete', event_id=t.id),
+        'delete_series_url': url_for('delete_todo_series', series_id=t.series_id) if rate and t.series_id else '',
+    }
+
 @app.route('/')
 def index():
+    top_up_open_series()
+    today = local_today()
+
+    # ?date=YYYY-MM-DD centres the calendar on that date ("Go to date"),
+    # so events further out than the usual window can be reached.
+    try:
+        focus_date = datetime.date.fromisoformat(request.args.get('date', ''))
+    except ValueError:
+        focus_date = None
+
+    todos_by_date = build_todos_by_date()
     no_deadlines = Todo.query.filter(Todo.date == None, Todo.done == False).all()
-    deadlines = Todo.query.filter(Todo.date != None, Todo.done == False).all()
-    deadlines.sort()
-    deadlines = filter_to_next_occurrence(deadlines)
+    deadlines = filter_to_next_occurrence(open_dated_todos())
+
+    # Set by toggle() right after a todo is checked off, so the page can offer Undo.
+    undo_id = request.args.get('undo', type=int)
+    undo_todo = todo.session.get(Todo, undo_id) if undo_id else None
+    if undo_todo is not None and not undo_todo.done:
+        undo_todo = None
+
+    shown_todos = no_deadlines + deadlines + [t for day in todos_by_date.values() for t in day]
+    todo_data = {t.id: todo_payload(t) for t in shown_todos}
+
     return render_template('index.html', no_deadlines=no_deadlines, deadlines=deadlines,
-                            weeks=build_weeks(), today=datetime.datetime.today().date(),
+                            undo_todo=undo_todo, todo_data=todo_data,
+                            weeks=build_weeks_around(focus_date or today), today=today, focus_date=focus_date,
+                            todos_by_date=todos_by_date, events_by_date=build_events_by_date())
+
+@app.get('/calendar/weeks')
+def calendar_weeks():
+    """More week rows, as HTML, for the calendar's endless scrolling."""
+    try:
+        start = datetime.date.fromisoformat(request.args.get('start', ''))
+        count = min(max(int(request.args.get('count', '')), 1), MAX_WEEKS_PER_REQUEST)
+        weeks = build_weeks(start, count)
+    except (ValueError, OverflowError):
+        abort(400)
+    return render_template('calendar_weeks.html', weeks=weeks, today=local_today(), focus_date=None,
                             todos_by_date=build_todos_by_date(), events_by_date=build_events_by_date())
 
-@app.route('/calendar/')
-def calendar():
-    return render_template('calendar_page.html', weeks=build_weeks(), today=datetime.datetime.today().date(),
-                            todos_by_date=build_todos_by_date(), events_by_date=build_events_by_date())
-
-@app.route('/<int:event_id>/')
-def detail(event_id):
-    event = Todo.query.get_or_404(event_id)
-    return render_template('detail.html', event=event)
-
-@app.route('/create/', methods=('GET', 'POST'))
+@app.post('/create/')
 def create():
-    if request.method == 'POST':
-        title = request.form['title']
-        description = request.form['description']
-        date_str = request.form['date']
-        time_str = request.form['time']
-        reoccuring_rate = normalize_reoccuring_rate(request.form['reoccuring_rate'])
-        repeat_until_str = request.form.get('repeat_until')
+    title = request.form['title']
+    description = request.form['description']
+    date = parse_form_date(request.form['date'])
+    time = parse_form_time(request.form['time'])
+    reoccuring_rate = normalize_reoccuring_rate(request.form['reoccuring_rate'])
+    repeat_until = parse_form_date(request.form.get('repeat_until'))
 
-        date = datetime.datetime.strptime(date_str, '%Y-%m-%d') if date_str else None
-        time = datetime.datetime.strptime(time_str, '%H:%M').time() if time_str else None
-        repeat_until = datetime.datetime.strptime(repeat_until_str, '%Y-%m-%d') if repeat_until_str else None
+    if reoccuring_rate and date:
+        occurrence_dates = generate_recurrence_dates(date, reoccuring_rate, repeat_until)
+    else:
+        reoccuring_rate, repeat_until = None, None
+        occurrence_dates = [date]
 
-        if reoccuring_rate and date:
-            occurrence_dates = generate_recurrence_dates(date, reoccuring_rate, repeat_until)
-        else:
-            occurrence_dates = [date]
+    create_series(Todo, occurrence_dates, title=title, description=description,
+                    time=time, reoccuring_rate=reoccuring_rate, repeat_until=repeat_until)
 
-        create_series(Todo, occurrence_dates, title=title, description=description,
-                        time=time, reoccuring_rate=reoccuring_rate)
+    return back_to_page()
 
-        return redirect(url_for('index'))
-
-    return render_template('create.html')
-
-@app.route('/<int:event_id>/edit/', methods=('GET', 'POST'))
+@app.post('/<int:event_id>/edit/')
 def edit(event_id):
     event = Todo.query.get_or_404(event_id)
-
-    if request.method == 'POST':
-        title = request.form['title']
-        description = request.form['description']
-        date_str = request.form['date']
-        time_str = request.form['time']
-        reoccuring_rate = normalize_reoccuring_rate(request.form['reoccuring_rate'])
-
-        event.title = title
-        event.description = description
-        event.date = datetime.datetime.strptime(date_str, '%Y-%m-%d') if date_str else None
-        event.time = datetime.datetime.strptime(time_str, '%H:%M').time() if time_str else None
-        event.reoccuring_rate = reoccuring_rate
-
-        todo.session.add(event)
-        todo.session.commit()
-
-        return redirect(url_for('index'))
-
-    return render_template('edit.html', event=event)
+    apply_edit(Todo, event, request.form)
+    return back_to_page()
 
 @app.post('/<int:event_id>/delete/')
 def delete(event_id):
     event = Todo.query.get_or_404(event_id)
     todo.session.delete(event)
     todo.session.commit()
-    return redirect(url_for('index'))
+    return back_to_page()
 
 @app.post('/series/<int:series_id>/delete/')
 def delete_todo_series(series_id):
     Todo.query.filter_by(series_id=series_id).delete()
     todo.session.commit()
-    return redirect(url_for('index'))
+    return back_to_page()
 
 @app.post('/<int:event_id>/toggle/')
 def toggle(event_id):
     event = Todo.query.get_or_404(event_id)
     event.done = not event.done
     todo.session.commit()
-    return redirect(url_for('index'))
+    if event.done:
+        return back_to_page(undo=event.id)
+    return back_to_page()
 
 @app.post('/events/create/')
 def create_event():
     title = request.form['title']
     description = request.form['description']
-    date = datetime.datetime.strptime(request.form['date'], '%Y-%m-%d')
-    time_str = request.form['time']
-    time = datetime.datetime.strptime(time_str, '%H:%M').time() if time_str else None
+    date = parse_form_date(request.form['date'])
+    time = parse_form_time(request.form['time'])
     reoccuring_rate = normalize_reoccuring_rate(request.form.get('reoccuring_rate', 'none'))
-    repeat_until_str = request.form.get('repeat_until')
-    repeat_until = datetime.datetime.strptime(repeat_until_str, '%Y-%m-%d') if repeat_until_str else None
+    repeat_until = parse_form_date(request.form.get('repeat_until'))
 
     if reoccuring_rate:
         occurrence_dates = generate_recurrence_dates(date, reoccuring_rate, repeat_until)
     else:
+        repeat_until = None
         occurrence_dates = [date]
 
     create_series(Event, occurrence_dates, title=title, description=description,
-                    time=time, reoccuring_rate=reoccuring_rate)
+                    time=time, reoccuring_rate=reoccuring_rate, repeat_until=repeat_until)
 
-    return redirect(url_for('index'))
+    return back_to_page()
 
 @app.post('/events/<int:event_id>/edit/')
 def edit_event(event_id):
     event = Event.query.get_or_404(event_id)
-
-    event.title = request.form['title']
-    event.description = request.form['description']
-    event.date = datetime.datetime.strptime(request.form['date'], '%Y-%m-%d')
-    time_str = request.form['time']
-    event.time = datetime.datetime.strptime(time_str, '%H:%M').time() if time_str else None
-
-    todo.session.commit()
-
-    return redirect(url_for('index'))
+    apply_edit(Event, event, request.form)
+    return back_to_page()
 
 @app.post('/events/<int:event_id>/delete/')
 def delete_event(event_id):
     event = Event.query.get_or_404(event_id)
     todo.session.delete(event)
     todo.session.commit()
-    return redirect(url_for('index'))
+    return back_to_page()
 
 @app.post('/events/series/<int:series_id>/delete/')
 def delete_event_series(series_id):
     Event.query.filter_by(series_id=series_id).delete()
     todo.session.commit()
-    return redirect(url_for('index'))
+    return back_to_page()
 
 if __name__ == '__main__':
     app.run()

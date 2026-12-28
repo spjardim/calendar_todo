@@ -38,21 +38,12 @@
         font-size: 1.4em;
     }
 
-    .calendar_header a {
-        color: var(--color-surface);
-        font-family: var(--font-display);
-        font-size: 0.85em;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        border: 1px solid var(--color-surface);
-        border-radius: 6px;
-        padding: 6px 12px;
-        text-decoration: none;
-    }
-
-    .calendar_header a:hover {
-        background-color: var(--color-surface);
-        color: var(--color-cal-dark);
+    .calendar_month {
+        margin-left: 8px;
+        font-size: 0.7em;
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+        opacity: 0.85;
     }
 
     .calendar_header_actions {
@@ -69,6 +60,46 @@
 
     .calendar_header .add_btn:hover {
         color: var(--color-cal-dark);
+    }
+
+    .calendar_header .header_btn {
+        height: 28px;
+        border-radius: 6px;
+        border: 1px solid var(--color-surface);
+        background-color: transparent;
+        color: var(--color-surface);
+        font-family: var(--font-display);
+        font-size: 0.85em;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        padding: 0 12px;
+        cursor: pointer;
+    }
+
+    .calendar_header .header_btn:hover {
+        background-color: var(--color-surface);
+        color: var(--color-cal-dark);
+    }
+
+    .calendar_header .refresh_btn {
+        font-family: var(--font-body);
+        font-size: 1.1em;
+        padding: 0 8px;
+        min-width: 28px;
+    }
+
+    /* The date input stays in the layout (showPicker needs that) but is invisible;
+       the "Go to" button opens its picker. */
+    .goto_date {
+        position: relative;
+    }
+
+    .goto_date input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        opacity: 0;
+        pointer-events: none;
     }
 
     .days_of_week {
@@ -94,6 +125,8 @@
         gap: var(--row-gap);
         overflow-y: auto;
         scroll-behavior: smooth;
+        /* Weeks added above are compensated for in script. */
+        overflow-anchor: none;
         box-sizing: border-box;
         padding: 0 12px 12px;
     }
@@ -106,6 +139,9 @@
 
     .calendar_day {
         flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
         height: var(--row-height);
         border: 1px solid var(--color-border);
         border-radius: 6px;
@@ -127,7 +163,12 @@
         color: var(--color-text-muted);
     }
 
+    .calendar_day.focus {
+        box-shadow: 0 0 0 3px var(--color-cal);
+    }
+
     .day_banner {
+        flex-shrink: 0;
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -158,16 +199,27 @@
         background-color: var(--color-cal-dark);
     }
 
+    /* Busy days scroll inside their box instead of cutting items off. */
     .day_content {
+        flex: 1;
+        min-height: 0;
         display: flex;
         flex-direction: column;
         gap: 4px;
         overflow-y: auto;
     }
 
+    .day_todo,
+    .day_event {
+        flex-shrink: 0;
+    }
+
     .day_todo {
         background-color: var(--color-todo-tint);
         color: var(--color-todo-dark);
+        border: none;
+        cursor: pointer;
+        font-family: inherit;
         border-radius: 4px;
         padding: 2px 6px;
         font-size: 0.8em;
@@ -190,6 +242,11 @@
         text-overflow: ellipsis;
         cursor: pointer;
         font-family: inherit;
+    }
+
+    .day_todo:hover {
+        background-color: var(--color-todo-dark);
+        color: var(--color-surface);
     }
 
     .day_event:hover {
@@ -224,96 +281,26 @@
         .day_content {
             gap: 6px;
         }
+
+        .calendar_header .header_btn {
+            height: 36px;
+        }
     }
 </style>
 
-{% macro add_event_dialog(day=None) %}
-{% set day_key = day.strftime('%Y%m%d') if day else 'general' %}
-<dialog id="add_event_dialog_{{ day_key }}">
-    <form method="post" action="{{ url_for('create_event') }}">
-        {% if day %}
-        <p><b>{{ day.strftime('%A, %B %d, %Y') }}</b></p>
-        <input type="hidden" name="date" value="{{ day.isoformat() }}">
-        {% else %}
-        <label for="event_date_{{ day_key }}">Date:</label>
-        <input type="date" id="event_date_{{ day_key }}" name="date" required>
-        <br>
-        {% endif %}
-        <label for="event_title_{{ day_key }}">Title:</label>
-        <input type="text" id="event_title_{{ day_key }}" name="title" required>
-        <br>
-        <label for="event_time_{{ day_key }}">Time:</label>
-        <input type="time" id="event_time_{{ day_key }}" name="time">
-        <br>
-        <label for="event_reoccuring_rate_{{ day_key }}">Reoccuring Rate:</label>
-        <select id="event_reoccuring_rate_{{ day_key }}" name="reoccuring_rate">
-            <option value="none">None</option>
-            <option value="daily">Daily</option>
-            <option value="weekly">Weekly</option>
-            <option value="bi-weekly">Bi-Weekly</option>
-            <option value="monthly">Monthly</option>
-        </select>
-        <br>
-        <label for="event_repeat_until_{{ day_key }}">Repeat Until:</label>
-        <input type="date" id="event_repeat_until_{{ day_key }}" name="repeat_until">
-        <br>
-        <label for="event_description_{{ day_key }}">Description:</label>
-        <textarea id="event_description_{{ day_key }}" name="description"></textarea>
-        <br>
-        <button type="submit">Add Event</button>
-        <button type="button" onclick="document.getElementById('add_event_dialog_{{ day_key }}').close()">Cancel</button>
-    </form>
-</dialog>
-{% endmacro %}
-
-{% macro event_edit_dialog(evt) %}
-<dialog id="edit_event_dialog_{{ evt.id }}">
-    <form method="post" action="{{ url_for('edit_event', event_id=evt.id) }}">
-        <label for="edit_event_title_{{ evt.id }}">Title:</label>
-        <input type="text" id="edit_event_title_{{ evt.id }}" name="title" value="{{ evt.title }}" required>
-        <br>
-        <label for="edit_event_date_{{ evt.id }}">Date:</label>
-        <input type="date" id="edit_event_date_{{ evt.id }}" name="date" value="{{ evt.date.strftime('%Y-%m-%d') }}" required>
-        <br>
-        <label for="edit_event_time_{{ evt.id }}">Time:</label>
-        <input type="time" id="edit_event_time_{{ evt.id }}" name="time" value="{{ evt.time.strftime('%H:%M') if evt.time else '' }}">
-        <br>
-        <p>Repeats: {{ evt.reoccuring_rate or 'None' }}</p>
-        <label for="edit_event_description_{{ evt.id }}">Description:</label>
-        <textarea id="edit_event_description_{{ evt.id }}" name="description">{{ evt.description }}</textarea>
-        <br>
-        <button type="submit">Save</button>
-        <button type="button" onclick="document.getElementById('edit_event_dialog_{{ evt.id }}').close()">Cancel</button>
-    </form>
-    {% if evt.reoccuring_rate %}
-    <button type="button" class="delete_btn"
-            onclick="document.getElementById('edit_event_dialog_{{ evt.id }}').close(); document.getElementById('delete_event_dialog_{{ evt.id }}').showModal()">Delete Event</button>
-    {% else %}
-    <form method="post" action="{{ url_for('delete_event', event_id=evt.id) }}" onsubmit="return confirm('Delete this event?')">
-        <button type="submit" class="delete_btn">Delete Event</button>
-    </form>
-    {% endif %}
-</dialog>
-
-{% if evt.reoccuring_rate %}
-<dialog id="delete_event_dialog_{{ evt.id }}">
-    <p>Delete just <b>{{ evt.title }}</b>, or every occurrence in this series?</p>
-    <form method="post" action="{{ url_for('delete_event', event_id=evt.id) }}">
-        <button type="submit">Just This One</button>
-    </form>
-    <form method="post" action="{{ url_for('delete_event_series', series_id=evt.series_id) }}">
-        <button type="submit" class="delete_btn">All Occurrences</button>
-    </form>
-    <button type="button" onclick="document.getElementById('delete_event_dialog_{{ evt.id }}').close()">Cancel</button>
-</dialog>
-{% endif %}
-{% endmacro %}
+{% from 'calendar_dialogs.html' import add_event_dialog %}
 <div class="calendar_box">
     <div class="calendar_header">
-        <h1>Calendar</h1>
+        <h1>Calendar <span class="calendar_month" id="calendar_month"></span></h1>
         <div class="calendar_header_actions">
             <button type="button" class="add_btn" aria-label="Add event" onclick="document.getElementById('add_event_dialog_general').showModal()">+</button>
-            <a href="#current-week">Home</a>
+            <span class="goto_date">
+                <button type="button" class="header_btn" onclick="openDatePicker()">Go to</button>
+                <input type="date" id="goto_date_input" aria-label="Go to date" tabindex="-1"
+                       value="{{ (focus_date or today).isoformat() }}" onchange="goToDate(this.value)">
+            </span>
+            <button type="button" class="header_btn" onclick="goHome()">Home</button>
+            <button type="button" class="header_btn refresh_btn" aria-label="Refresh" title="Refresh" onclick="location.reload()">&#8635;</button>
         </div>
     </div>
     {{ add_event_dialog() }}
@@ -322,44 +309,171 @@
         <div class="day_label">{{ day }}</div>
         {% endfor %}
     </div>
-    <div class="calendar_part">
-        {% set current_week_index = weeks|length // 2 %}
-        {% for week in weeks %}
-        <div class="calendar_week" {% if loop.index0 == current_week_index %} id="current-week" {% endif %}>
-            {% for day in week %}
-            {% set day_key = day.strftime('%Y%m%d') %}
-            <div class="calendar_day{% if day == today %} today{% endif %}{% if day < today %} past{% endif %}">
-                <div class="day_banner">
-                    <div class="day_date">{{ day.strftime('%b') }} {{ day.day }}</div>
-                    <div>
-                        <button class="day_add_btn" type="button" aria-label="Add event"
-                                onclick="document.getElementById('add_event_dialog_{{ day_key }}').showModal()">+</button>
-                    </div>
-                </div>
-                <div class="day_content">
-                    {% for todo in todos_by_date.get(day, []) %}
-                    <div class="day_todo">{{ todo.title }}</div>
-                    {% endfor %}
-                    {% for evt in events_by_date.get(day, []) %}
-                    <button type="button" class="day_event"
-                            onclick="document.getElementById('edit_event_dialog_{{ evt.id }}').showModal()">{{ evt.title }}</button>
-                    {% endfor %}
-                </div>
-            </div>
-            {{ add_event_dialog(day) }}
-            {% for evt in events_by_date.get(day, []) %}
-            {{ event_edit_dialog(evt) }}
-            {% endfor %}
-            {% endfor %}
-        </div>
-        {% endfor %}
+    {# The middle week is today's week, or the week picked with "Go to". #}
+    <div class="calendar_part" data-window-start="{{ weeks[0][0].isoformat() }}">
+        {% set focus_week_index = weeks|length // 2 %}
+        {% include 'calendar_weeks.html' %}
     </div>
 </div>
 <script>
-    document.addEventListener('DOMContentLoaded', function () {
-        var currentWeek = document.getElementById('current-week');
-        if (currentWeek) {
-            currentWeek.scrollIntoView({ block: 'start' });
+    var viewingOtherDate = {{ 'true' if focus_date else 'false' }};
+
+    function openDatePicker() {
+        var input = document.getElementById('goto_date_input');
+        if (input.showPicker) {
+            try { input.showPicker(); return; } catch (e) {}
         }
-    });
+        var picked = prompt('Go to date (YYYY-MM-DD):', input.value);
+        if (picked) { goToDate(picked); }
+    }
+
+    function goToDate(value) {
+        if (value) { location.href = '/?date=' + encodeURIComponent(value); }
+    }
+
+    function goHome() {
+        if (viewingOtherDate) {
+            location.href = '/';
+        } else {
+            document.getElementById('focus-week').scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+    }
+
+    // Endless scrolling, plus keeping the scroll position across reloads: the
+    // auto-refresh, the refresh button, and the redirect after adding or editing
+    // something. The saved position is only reused within a few seconds and for
+    // the same starting weeks, so opening the page fresh (or after midnight)
+    // still starts on today's week.
+    (function () {
+        var KEY = 'calendar_scroll';
+        var WEEKS_PER_LOAD = 16;
+        var calendar = document.querySelector('.calendar_part');
+        var monthLabel = document.getElementById('calendar_month');
+        var loading = { before: false, after: false };
+
+        function todoLists() {
+            return [document.querySelector('.upcoming_box'), document.querySelector('.misc_box')];
+        }
+
+        function weekRows() {
+            return calendar.querySelectorAll('.calendar_week');
+        }
+
+        function addWeeks(isoDate, weeks) {
+            var d = new Date(isoDate + 'T00:00:00Z');
+            d.setUTCDate(d.getUTCDate() + weeks * 7);
+            return d.toISOString().slice(0, 10);
+        }
+
+        function weeksBetween(from, to) {
+            return Math.round((Date.parse(to) - Date.parse(from)) / (7 * 24 * 3600 * 1000));
+        }
+
+        function setScrollTop(el, top) {
+            var behavior = el.style.scrollBehavior;
+            el.style.scrollBehavior = 'auto';
+            el.scrollTop = top;
+            el.style.scrollBehavior = behavior;
+        }
+
+        // How far the row's top edge is below the top of the visible area.
+        function offsetOf(row) {
+            return row.getBoundingClientRect().top - calendar.getBoundingClientRect().top;
+        }
+
+        function scrollToRow(row, offset) {
+            setScrollTop(calendar, calendar.scrollTop + offsetOf(row) - offset);
+        }
+
+        // The first row that is at least half visible.
+        function topRow() {
+            var rows = weekRows();
+            for (var i = 0; i < rows.length; i++) {
+                if (offsetOf(rows[i]) + rows[i].offsetHeight / 2 > 0) { return rows[i]; }
+            }
+            return rows[rows.length - 1];
+        }
+
+        function loadWeeks(side, count) {
+            if (loading[side]) { return Promise.resolve(); }
+            loading[side] = true;
+            var rows = weekRows();
+            var start = side === 'before'
+                ? addWeeks(rows[0].dataset.week, -count)
+                : addWeeks(rows[rows.length - 1].dataset.week, 1);
+            return fetch('/calendar/weeks?start=' + start + '&count=' + count)
+                .then(function (r) {
+                    if (!r.ok) { throw new Error('HTTP ' + r.status); }
+                    return r.text();
+                })
+                .then(function (html) {
+                    if (side === 'before') {
+                        // Keep what's on screen where it is while rows appear above it.
+                        var heightBefore = calendar.scrollHeight;
+                        var top = calendar.scrollTop;
+                        calendar.insertAdjacentHTML('afterbegin', html);
+                        setScrollTop(calendar, top + calendar.scrollHeight - heightBefore);
+                    } else {
+                        calendar.insertAdjacentHTML('beforeend', html);
+                    }
+                })
+                .catch(function () {})  // The next scroll tries again.
+                .then(function () { loading[side] = false; });
+        }
+
+        function onScroll() {
+            // Load well before the edge, so scrolling doesn't hit a wall.
+            var margin = calendar.clientHeight * 2;
+            if (calendar.scrollTop < margin) { loadWeeks('before', WEEKS_PER_LOAD); }
+            if (calendar.scrollHeight - calendar.scrollTop - calendar.clientHeight < margin) {
+                loadWeeks('after', WEEKS_PER_LOAD);
+            }
+            // Label by the week's Wednesday, i.e. the month most of the week is in.
+            var middle = new Date(topRow().dataset.week + 'T00:00:00Z');
+            middle.setUTCDate(middle.getUTCDate() + 3);
+            monthLabel.textContent = middle.toLocaleDateString('en-US',
+                { month: 'short', year: 'numeric', timeZone: 'UTC' });
+        }
+
+        function restoreWeek(week, offset) {
+            var rows = weekRows();
+            var missingBefore = weeksBetween(week, rows[0].dataset.week);
+            var missingAfter = weeksBetween(rows[rows.length - 1].dataset.week, week);
+            var ready = Promise.resolve();
+            if (missingBefore > 0) { ready = loadWeeks('before', missingBefore + WEEKS_PER_LOAD); }
+            if (missingAfter > 0) { ready = loadWeeks('after', missingAfter + WEEKS_PER_LOAD); }
+            return ready.then(function () {
+                var row = calendar.querySelector('[data-week="' + week + '"]');
+                if (row) { scrollToRow(row, offset); }
+            });
+        }
+
+        window.addEventListener('pagehide', function () {
+            var row = topRow();
+            sessionStorage.setItem(KEY, JSON.stringify({
+                at: Date.now(),
+                window: calendar.dataset.windowStart,
+                week: row.dataset.week,
+                offset: offsetOf(row),
+                todoTops: todoLists().map(function (el) { return el ? el.scrollTop : 0; })
+            }));
+        });
+
+        document.addEventListener('DOMContentLoaded', function () {
+            var saved = null;
+            try { saved = JSON.parse(sessionStorage.getItem(KEY)); } catch (e) {}
+            sessionStorage.removeItem(KEY);
+            scrollToRow(document.getElementById('focus-week'), 0);
+            var ready = Promise.resolve();
+            if (saved && saved.week && Date.now() - saved.at < 15000 &&
+                saved.window === calendar.dataset.windowStart) {
+                todoLists().forEach(function (el, i) { if (el) { setScrollTop(el, saved.todoTops[i]); } });
+                ready = restoreWeek(saved.week, saved.offset);
+            }
+            ready.then(function () {
+                calendar.addEventListener('scroll', onScroll, { passive: true });
+                onScroll();
+            });
+        });
+    })();
 </script>

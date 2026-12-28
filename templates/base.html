@@ -91,6 +91,51 @@
             font-size: 1.4em;
         }
 
+        .todo_header_actions {
+            display: flex;
+            gap: 8px;
+        }
+
+        /* Collapsed, the todo column is just this narrow strip; tapping it brings the list back. */
+        .todo_rail {
+            display: none;
+            flex: 1;
+            flex-direction: column;
+            align-items: center;
+            gap: 14px;
+            padding: 14px 0;
+            border: none;
+            background-color: var(--color-todo);
+            color: var(--color-surface);
+            font-family: var(--font-display);
+            font-size: 1.2em;
+            cursor: pointer;
+        }
+
+        .todo_rail:hover {
+            background-color: var(--color-todo-dark);
+        }
+
+        .todo_rail_label {
+            writing-mode: vertical-rl;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+        }
+
+        .todos_collapsed .todo_box {
+            flex: 0 0 48px;
+        }
+
+        .todos_collapsed .todo_rail {
+            display: flex;
+        }
+
+        .todos_collapsed .todo_header,
+        .todos_collapsed .upcoming,
+        .todos_collapsed .misc {
+            display: none;
+        }
+
         .add_btn {
             width: 36px;
             height: 36px;
@@ -198,9 +243,23 @@
             background-color: var(--color-cal-dark);
         }
 
-        .edit_btn::before {
-            font-family: fontAwesome;
-            content: "\f044";
+        .edit_btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .todo_item.overdue {
+            border-left: 4px solid var(--color-danger);
+        }
+
+        .todo_item.overdue .todo_item_when {
+            color: var(--color-danger);
+            font-weight: bold;
+        }
+
+        dialog .dialog_description {
+            white-space: pre-wrap;
         }
 
         .delete_btn {
@@ -347,42 +406,63 @@
             font-size: 0.85em;
         }
 
-        .refresh_btn {
-            position: fixed;
-            top: 16px;
-            right: 16px;
-            width: 40px;
-            height: 40px;
-            border-radius: 50%;
-            border: 1px solid var(--color-border);
-            background-color: var(--color-surface);
-            color: var(--color-text);
-            font-size: 1.3em;
-            line-height: 1;
-            cursor: pointer;
-            box-shadow: var(--shadow);
-            z-index: 1000;
+        dialog .dialog_note {
+            margin-top: 12px;
+            font-size: 0.8em;
+            color: var(--color-text-muted);
         }
 
-        .refresh_btn:hover {
-            background-color: var(--color-surface-alt);
+        .undo_toast {
+            position: fixed;
+            left: 50%;
+            bottom: 24px;
+            transform: translateX(-50%);
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 12px 12px 12px 20px;
+            border-radius: var(--radius);
+            background-color: var(--color-text);
+            color: var(--color-surface);
+            box-shadow: 0 8px 28px rgba(54, 47, 39, 0.3);
+            z-index: 1001;
+        }
+
+        .undo_toast form {
+            margin: 0;
+        }
+
+        .undo_toast button {
+            background-color: var(--color-accent);
+            color: var(--color-text);
+            border: none;
+            border-radius: 6px;
+            padding: 10px 18px;
+            font-family: var(--font-display);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            font-size: 0.85em;
+            cursor: pointer;
         }
 
     </style>
 </head>
 <body>
-    <button type="button" class="refresh_btn" aria-label="Refresh" title="Refresh" onclick="location.reload()">&#8635;</button>
     <div class="content">
         {% block content %} {% endblock %}
     </div>
     <script>
         (function () {
-            var knownVersion = {{ data_version }};
+            var knownVersion = '{{ data_version }}';
+            var knownToday = '{{ server_today }}';
             setInterval(function () {
                 fetch('/api/version')
                     .then(function (r) { return r.json(); })
                     .then(function (data) {
-                        if (data.version !== knownVersion && !document.querySelector('dialog[open]')) {
+                        // Reload when the data changed elsewhere, or when midnight passed
+                        // so the "today" highlight moves to the new day.
+                        var stale = data.version !== knownVersion || data.today !== knownToday;
+                        if (stale && !document.querySelector('dialog[open]')) {
                             location.reload();
                         }
                     })
