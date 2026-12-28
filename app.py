@@ -1,5 +1,6 @@
 import os
 import datetime
+import itertools
 from urllib.parse import urlparse, parse_qsl
 from zoneinfo import ZoneInfo
 from flask import Flask, abort, render_template, request, url_for, redirect, jsonify
@@ -25,8 +26,15 @@ todo = SQLAlchemy(app)
 # Set TZ (e.g. America/New_York) in the Dockerfile or compose file.
 LOCAL_TZ = ZoneInfo(os.environ['TZ']) if os.environ.get('TZ') else None
 
-# Series with no end date are filled in this far ahead, and topped up as time passes.
-OPEN_SERIES_HORIZON_DAYS = 365
+# Series with no end date are filled in this far ahead, and topped up as time
+# passes. Every occurrence is a row, so the more frequent, the shorter.
+OPEN_SERIES_HORIZON_DAYS = {
+    'daily': 365,
+    'weekly': 3 * 365,
+    'bi-weekly': 3 * 365,
+    'monthly': 3 * 365,
+    'yearly': 10 * 366,
+}
 OPEN_SERIES_TOP_UP_DAYS = 30
 
 
@@ -300,9 +308,10 @@ STEP_BY_INTERVAL = {
     'weekly': datetime.timedelta(weeks=1),
     'bi-weekly': datetime.timedelta(weeks=2),
 }
+MONTHS_BY_INTERVAL = {'monthly': 1, 'yearly': 12}
 
-def open_series_horizon():
-    return start_of_day(local_today() + datetime.timedelta(days=OPEN_SERIES_HORIZON_DAYS))
+def open_series_horizon(interval):
+    return start_of_day(local_today() + datetime.timedelta(days=OPEN_SERIES_HORIZON_DAYS[interval]))
 
 def generate_recurrence_dates(start_date, interval, repeat_until, after=None):
     """Model-agnostic: every occurrence of `interval` from start_date through
@@ -310,15 +319,15 @@ def generate_recurrence_dates(start_date, interval, repeat_until, after=None):
     dates run out to the open-series horizon instead. With `after`, only dates
     later than it are returned (used to top up a series that already exists).
     Used by both Todo and Event."""
-    if interval != 'monthly' and interval not in STEP_BY_INTERVAL:
+    if interval not in MONTHS_BY_INTERVAL and interval not in STEP_BY_INTERVAL:
         return [] if after else [start_date]
 
-    end = repeat_until if repeat_until is not None else max(open_series_horizon(), start_date)
+    end = repeat_until if repeat_until is not None else max(open_series_horizon(interval), start_date)
     dates = []
     i = 0
     while True:
-        if interval == 'monthly':
-            next_date = add_months(start_date, i)
+        if interval in MONTHS_BY_INTERVAL:
+            next_date = add_months(start_date, MONTHS_BY_INTERVAL[interval] * i)
         else:
             next_date = start_date + STEP_BY_INTERVAL[interval] * i
         if next_date > end:
@@ -357,14 +366,13 @@ def top_up_open_series():
     but only writes when a series is within OPEN_SERIES_TOP_UP_DAYS of its
     last generated occurrence. Every row of a series shares its rate and
     repeat_until, so rows can be filtered on them directly."""
-    threshold = open_series_horizon() - datetime.timedelta(days=OPEN_SERIES_TOP_UP_DAYS)
     changed = False
-    for model in (Todo, Event):
+    for model, rate in itertools.product((Todo, Event), OPEN_SERIES_HORIZON_DAYS):
+        threshold = open_series_horizon(rate) - datetime.timedelta(days=OPEN_SERIES_TOP_UP_DAYS)
         running_low = (todo.session.query(model.series_id, func.min(model.date), func.max(model.date))
                        .filter(model.series_id != None,
                                model.date != None,
-                               model.reoccuring_rate != None,
-                               model.reoccuring_rate != '',
+                               model.reoccuring_rate == rate,
                                model.repeat_until == None)
                        .group_by(model.series_id)
                        .having(func.max(model.date) < threshold)
