@@ -1,8 +1,9 @@
 {# Week rows, used both for the first page load and for weeks fetched while scrolling. #}
 {% from 'calendar_dialogs.html' import add_event_dialog, event_edit_dialog %}
-{% for week in weeks %}
-<div class="calendar_week" data-week="{{ week[0].isoformat() }}"{% if focus_week_index is defined and loop.index0 == focus_week_index %} id="focus-week" {% endif %}>
-    {% for day in week %}
+{% for row in rows %}
+{% set week_key = row.days[0].strftime('%Y%m%d') %}
+<div class="calendar_week" data-week="{{ row.days[0].isoformat() }}"{% if focus_week_index is defined and loop.index0 == focus_week_index %} id="focus-week" {% endif %}>
+    {% for day in row.days %}
     {% set day_key = day.strftime('%Y%m%d') %}
     <div class="calendar_day{% if day == today %} today{% endif %}{% if day < today %} past{% endif %}{% if day == focus_date %} focus{% endif %}">
         <div class="day_banner">
@@ -12,20 +13,30 @@
                         onclick="document.getElementById('add_event_dialog_{{ day_key }}').showModal()">+</button>
             </div>
         </div>
-        <div class="day_content">
+        {# --lanes leaves room at the top for the multi-day bars crossing this day. #}
+        <div class="day_content" style="--lanes: {{ row.lanes[day] }}">
             {% for todo in todos_by_date.get(day, []) %}
-            <button type="button" class="day_todo" onclick="openTodo({{ todo.id }})">{{ todo.title }}</button>
+            <button type="button" class="day_todo" onclick="openTodo({{ todo.id }})">{% if todo.time %}<span class="day_time">{{ todo.time|short_time }}</span> {% endif %}{{ todo.title }}</button>
             {% endfor %}
-            {% for evt in events_by_date.get(day, []) %}
+            {% for evt in row.events[day] %}
             <button type="button" class="day_event"
-                    onclick="document.getElementById('edit_event_dialog_{{ evt.id }}').showModal()">{{ evt.title }}</button>
+                    onclick="document.getElementById('edit_event_dialog_{{ evt.id }}_{{ week_key }}').showModal()">{% if evt.time and day == evt.first_day %}<span class="day_time">{{ evt.time|short_time }}</span> {% endif %}{{ evt.title }}</button>
             {% endfor %}
         </div>
     </div>
     {{ add_event_dialog(day) }}
-    {% for evt in events_by_date.get(day, []) %}
-    {{ event_edit_dialog(evt) }}
     {% endfor %}
+    {% if row.bars %}
+    <div class="week_bars">
+        {% for bar in row.bars %}
+        <button type="button" class="day_event week_bar{% if bar.starts %} starts{% endif %}{% if bar.ends %} ends{% endif %}"
+                style="grid-column: {{ bar.column }} / span {{ bar.days|length }}; grid-row: {{ bar.lane + 1 }}"
+                onclick="document.getElementById('edit_event_dialog_{{ bar.event.id }}_{{ week_key }}').showModal()">{% if bar.event.time and bar.starts %}<span class="day_time">{{ bar.event.time|short_time }}</span> {% endif %}{{ bar.event.title }}</button>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% for evt in row.dialogs %}
+    {{ event_edit_dialog(evt, evt.id ~ '_' ~ week_key) }}
     {% endfor %}
 </div>
 {% endfor %}

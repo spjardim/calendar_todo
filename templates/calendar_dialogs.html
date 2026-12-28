@@ -13,6 +13,9 @@
         <label for="event_title_{{ day_key }}">Title:</label>
         <input type="text" id="event_title_{{ day_key }}" name="title" required>
         <br>
+        <label for="event_end_date_{{ day_key }}">End Date:</label>
+        <input type="date" id="event_end_date_{{ day_key }}" name="end_date"{% if day %} min="{{ day.isoformat() }}"{% endif %}>
+        <br>
         <label for="event_time_{{ day_key }}">Time:</label>
         <input type="time" id="event_time_{{ day_key }}" name="time">
         <br>
@@ -31,27 +34,32 @@
         <label for="event_description_{{ day_key }}">Description:</label>
         <textarea id="event_description_{{ day_key }}" name="description"></textarea>
         <br>
-        <p class="dialog_note">Leave Repeat Until blank to repeat forever.</p>
+        <p class="dialog_note">Leave End Date blank for a one-day event, and Repeat Until blank to repeat forever.</p>
         <button type="submit">Add Event</button>
         <button type="button" onclick="document.getElementById('add_event_dialog_{{ day_key }}').close()">Cancel</button>
     </form>
 </dialog>
 {% endmacro %}
 
-{% macro event_edit_dialog(evt) %}
-<dialog id="edit_event_dialog_{{ evt.id }}">
+{# uid must be unique on the page: a multi-day event gets a dialog in every week it touches. #}
+{% macro event_edit_dialog(evt, uid) %}
+<dialog id="edit_event_dialog_{{ uid }}">
     <form method="post" action="{{ url_for('edit_event', event_id=evt.id) }}">
-        <label for="edit_event_title_{{ evt.id }}">Title:</label>
-        <input type="text" id="edit_event_title_{{ evt.id }}" name="title" value="{{ evt.title }}" required>
+        <label for="edit_event_title_{{ uid }}">Title:</label>
+        <input type="text" id="edit_event_title_{{ uid }}" name="title" value="{{ evt.title }}" required>
         <br>
-        <label for="edit_event_date_{{ evt.id }}">Date:</label>
-        <input type="date" id="edit_event_date_{{ evt.id }}" name="date" value="{{ evt.date.strftime('%Y-%m-%d') }}" required>
+        <label for="edit_event_date_{{ uid }}">Date:</label>
+        <input type="date" id="edit_event_date_{{ uid }}" name="date" value="{{ evt.date.strftime('%Y-%m-%d') }}" required>
         <br>
-        <label for="edit_event_time_{{ evt.id }}">Time:</label>
-        <input type="time" id="edit_event_time_{{ evt.id }}" name="time" value="{{ evt.time.strftime('%H:%M') if evt.time else '' }}">
+        <label for="edit_event_end_date_{{ uid }}">End Date:</label>
+        <input type="date" id="edit_event_end_date_{{ uid }}" name="end_date" min="{{ evt.first_day.isoformat() }}"
+               value="{{ evt.last_day.isoformat() if evt.extra_days else '' }}">
         <br>
-        <label for="edit_event_reoccuring_rate_{{ evt.id }}">Reoccuring Rate:</label>
-        <select id="edit_event_reoccuring_rate_{{ evt.id }}" name="reoccuring_rate">
+        <label for="edit_event_time_{{ uid }}">Time:</label>
+        <input type="time" id="edit_event_time_{{ uid }}" name="time" value="{{ evt.time.strftime('%H:%M') if evt.time else '' }}">
+        <br>
+        <label for="edit_event_reoccuring_rate_{{ uid }}">Reoccuring Rate:</label>
+        <select id="edit_event_reoccuring_rate_{{ uid }}" name="reoccuring_rate">
             <option value="none" {% if not evt.reoccuring_rate %}selected{% endif %}>None</option>
             <option value="daily" {% if evt.reoccuring_rate == 'daily' %}selected{% endif %}>Daily</option>
             <option value="weekly" {% if evt.reoccuring_rate == 'weekly' %}selected{% endif %}>Weekly</option>
@@ -59,26 +67,26 @@
             <option value="monthly" {% if evt.reoccuring_rate == 'monthly' %}selected{% endif %}>Monthly</option>
         </select>
         <br>
-        <label for="edit_event_repeat_until_{{ evt.id }}">Repeat Until:</label>
-        <input type="date" id="edit_event_repeat_until_{{ evt.id }}" name="repeat_until"
+        <label for="edit_event_repeat_until_{{ uid }}">Repeat Until:</label>
+        <input type="date" id="edit_event_repeat_until_{{ uid }}" name="repeat_until"
                value="{{ evt.repeat_until.strftime('%Y-%m-%d') if evt.repeat_until else '' }}">
         <br>
-        <label for="edit_event_description_{{ evt.id }}">Description:</label>
-        <textarea id="edit_event_description_{{ evt.id }}" name="description">{{ evt.description }}</textarea>
+        <label for="edit_event_description_{{ uid }}">Description:</label>
+        <textarea id="edit_event_description_{{ uid }}" name="description">{{ evt.description }}</textarea>
         <br>
         {% if evt.reoccuring_rate %}
-        <p class="dialog_note">Leave Repeat Until blank to repeat forever. Changes to the repeat settings apply to all occurrences.</p>
+        <p class="dialog_note">Leave End Date blank for a one-day event, and Repeat Until blank to repeat forever. Changes to the repeat settings apply to all occurrences.</p>
         <button type="submit" name="scope" value="one">Save This One</button>
         <button type="submit" name="scope" value="all">Save All</button>
         {% else %}
-        <p class="dialog_note">Leave Repeat Until blank to repeat forever.</p>
+        <p class="dialog_note">Leave End Date blank for a one-day event, and Repeat Until blank to repeat forever.</p>
         <button type="submit">Save</button>
         {% endif %}
-        <button type="button" onclick="document.getElementById('edit_event_dialog_{{ evt.id }}').close()">Cancel</button>
+        <button type="button" onclick="document.getElementById('edit_event_dialog_{{ uid }}').close()">Cancel</button>
     </form>
     {% if evt.reoccuring_rate %}
     <button type="button" class="delete_btn"
-            onclick="document.getElementById('edit_event_dialog_{{ evt.id }}').close(); document.getElementById('delete_event_dialog_{{ evt.id }}').showModal()">Delete Event</button>
+            onclick="document.getElementById('edit_event_dialog_{{ uid }}').close(); document.getElementById('delete_event_dialog_{{ uid }}').showModal()">Delete Event</button>
     {% else %}
     <form method="post" action="{{ url_for('delete_event', event_id=evt.id) }}" onsubmit="return confirm('Delete this event?')">
         <button type="submit" class="delete_btn">Delete Event</button>
@@ -87,7 +95,7 @@
 </dialog>
 
 {% if evt.reoccuring_rate %}
-<dialog id="delete_event_dialog_{{ evt.id }}">
+<dialog id="delete_event_dialog_{{ uid }}">
     <p>Delete just <b>{{ evt.title }}</b>, or every occurrence in this series?</p>
     <form method="post" action="{{ url_for('delete_event', event_id=evt.id) }}">
         <button type="submit">Just This One</button>
@@ -95,7 +103,7 @@
     <form method="post" action="{{ url_for('delete_event_series', series_id=evt.series_id) }}">
         <button type="submit" class="delete_btn">All Occurrences</button>
     </form>
-    <button type="button" onclick="document.getElementById('delete_event_dialog_{{ evt.id }}').close()">Cancel</button>
+    <button type="button" onclick="document.getElementById('delete_event_dialog_{{ uid }}').close()">Cancel</button>
 </dialog>
 {% endif %}
 {% endmacro %}

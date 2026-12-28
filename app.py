@@ -79,26 +79,45 @@ class Event(todo.Model):
     # None with a reoccuring_rate means the series repeats forever.
     repeat_until = todo.Column(todo.DateTime(timezone=True), nullable=True)
 
+    # Days the event runs past its first one; 0 is a one-day event. A length
+    # rather than an end date, so it holds for every occurrence of a series.
+    extra_days = todo.Column(todo.Integer, nullable=False, default=0, server_default='0')
+
+    @property
+    def first_day(self):
+        return self.date.date()
+
+    @property
+    def last_day(self):
+        return self.first_day + datetime.timedelta(days=self.extra_days)
+
     def __repr__(self):
         return f'<Event {self.id} {self.title} {self.date} {self.time}>'
 
 
+def add_column_if_missing(table, column, definition):
+    """create_all() never alters existing tables, so new columns are added by
+    hand. Returns True if the column was missing."""
+    if column in {c['name'] for c in inspect(todo.engine).get_columns(table)}:
+        return False
+    try:
+        with todo.engine.begin() as conn:
+            conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {column} {definition}'))
+    except OperationalError as error:
+        # Another worker process got there first.
+        if 'duplicate column' not in str(error):
+            raise
+    return True
+
+
 def add_missing_columns():
-    """create_all() never alters existing tables, so add repeat_until by hand.
-    Existing multi-row series get their last date as the end date. A one-row
+    """Existing multi-row series get their last date as the end date. A one-row
     "series" was created by the old bug where a blank end date meant one
     occurrence, so it is left open-ended and will now actually repeat."""
+    add_column_if_missing('event', 'extra_days', 'INTEGER NOT NULL DEFAULT 0')
     for table in ('todo', 'event'):
-        columns = {c['name'] for c in inspect(todo.engine).get_columns(table)}
-        if 'repeat_until' in columns:
+        if not add_column_if_missing(table, 'repeat_until', 'DATETIME'):
             continue
-        try:
-            with todo.engine.begin() as conn:
-                conn.execute(text(f'ALTER TABLE {table} ADD COLUMN repeat_until DATETIME'))
-        except OperationalError as error:
-            # Another worker process got there first.
-            if 'duplicate column' not in str(error):
-                raise
         with todo.engine.begin() as conn:
             conn.execute(text(f'''
                 UPDATE {table} SET repeat_until = (
@@ -131,6 +150,12 @@ def api_version():
 def nice_time(value):
     """15:00 -> '3:00 PM'."""
     return f"{value.hour % 12 or 12}:{value.minute:02d} {'AM' if value.hour < 12 else 'PM'}"
+
+@app.template_filter('short_time')
+def short_time(value):
+    """15:00 -> '3p', 15:30 -> '3:30p'. For the narrow calendar boxes."""
+    minutes = f':{value.minute:02d}' if value.minute else ''
+    return f"{value.hour % 12 or 12}{minutes}{'a' if value.hour < 12 else 'p'}"
 
 @app.template_filter('nice_date')
 def nice_date(value):
@@ -214,13 +239,44 @@ def build_todos_by_date():
         todos.sort(key=calendar_day_sort_key)
     return todos_by_date
 
-def build_events_by_date():
-    events_by_date = {}
-    for e in Event.query.all():
-        events_by_date.setdefault(e.date.date(), []).append(e)
-    for events in events_by_date.values():
-        events.sort(key=calendar_day_sort_key)
-    return events_by_date
+# Multi-day bars stacked in one week before the rest fall back to plain daily entries.
+MAX_BAR_LANES = 3
+
+def build_calendar_rows(weeks):
+    """Everything the template needs to draw each week: its days, the one-day
+    events on each day, and the bars for multi-day events. A bar is cut at the
+    week's edges and placed in the first lane that is free for its days."""
+    rows = {week[0]: {'days': week, 'bars': [], 'events': {day: [] for day in week},
+                      'lanes': {day: 0 for day in week}, 'dialogs': []} for week in weeks}
+    window_start, window_end = weeks[0][0], weeks[-1][-1]
+    one_week = datetime.timedelta(weeks=1)
+
+    # Longer events first on the same start day, so they get the top lanes.
+    for e in sorted(Event.query.all(), key=lambda e: (e.date, -e.extra_days, e.id)):
+        start, end = max(e.first_day, window_start), min(e.last_day, window_end)
+        week_start = get_start_of_week(start)
+        while start <= end and week_start <= end:
+            row = rows[week_start]
+            row['dialogs'].append(e)
+            days = [day for day in row['days'] if e.first_day <= day <= e.last_day]
+            taken = {bar['lane'] for bar in row['bars']
+                     if bar['days'][0] <= days[-1] and bar['days'][-1] >= days[0]}
+            lane = next((n for n in range(MAX_BAR_LANES) if n not in taken), None)
+            if e.extra_days and lane is not None:
+                row['bars'].append({'event': e, 'days': days, 'lane': lane,
+                                    'column': get_weekday(days[0]) + 1,
+                                    'starts': days[0] == e.first_day, 'ends': days[-1] == e.last_day})
+                for day in days:
+                    row['lanes'][day] = max(row['lanes'][day], lane + 1)
+            else:
+                for day in days:
+                    row['events'][day].append(e)
+            week_start += one_week
+
+    for row in rows.values():
+        for events in row['events'].values():
+            events.sort(key=calendar_day_sort_key)
+    return list(rows.values())
 
 def normalize_reoccuring_rate(raw_value):
     return raw_value if raw_value and raw_value != 'none' else None
@@ -279,6 +335,11 @@ def add_occurrences(model, series_id, occurrence_dates, **fields):
     for occurrence_date in occurrence_dates:
         todo.session.add(model(date=occurrence_date, series_id=series_id, **fields))
 
+def copied_fields(row):
+    """What a new occurrence takes over from an existing one in its series."""
+    names = ['title', 'description', 'time'] + (['extra_days'] if isinstance(row, Event) else [])
+    return {name: getattr(row, name) for name in names}
+
 def create_series(model, occurrence_dates, **shared_fields):
     """Create one row per date, all sharing a series_id (the first row's own id)."""
     series_id = None
@@ -316,8 +377,8 @@ def top_up_open_series():
             # spring a pile of overdue past occurrences.
             fill_after = max(last_date, start_of_day(local_today()) - datetime.timedelta(days=1))
             new_dates = generate_recurrence_dates(first_date, last.reoccuring_rate, None, after=fill_after)
-            add_occurrences(model, series_id, new_dates, title=last.title, description=last.description,
-                            time=last.time, reoccuring_rate=last.reoccuring_rate, repeat_until=None)
+            add_occurrences(model, series_id, new_dates, **copied_fields(last),
+                            reoccuring_rate=last.reoccuring_rate, repeat_until=None)
             changed = changed or bool(new_dates)
     if changed:
         todo.session.commit()
@@ -341,6 +402,11 @@ def parse_form_date(value):
 
 def parse_form_time(value):
     return datetime.datetime.strptime(value, '%H:%M').time() if value else None
+
+def parse_extra_days(form, start_date):
+    """The optional end date, as days past the start. An end before the start counts as none."""
+    end_date = parse_form_date(form.get('end_date'))
+    return max((end_date - start_date).days, 0) if end_date and start_date else 0
 
 def series_rows(model, row):
     if row.series_id is None:
@@ -372,8 +438,8 @@ def reschedule(model, row, new_date, rate, repeat_until):
     row.series_id = row.id
     if rate:
         later_dates = generate_recurrence_dates(new_date, rate, repeat_until)[1:]
-        add_occurrences(model, row.id, later_dates, title=row.title, description=row.description,
-                        time=row.time, reoccuring_rate=rate, repeat_until=repeat_until)
+        add_occurrences(model, row.id, later_dates, **copied_fields(row),
+                        reoccuring_rate=rate, repeat_until=repeat_until)
 
 def apply_edit(model, row, form):
     """Shared by todo and event edits. A one-off is simply updated (or turned
@@ -397,13 +463,21 @@ def apply_edit(model, row, form):
     is_series = old_rate is not None
     schedule_changed = rate != old_rate or (rate is not None and repeat_until != row.repeat_until)
 
+    # Only events have a length.
+    length = {'extra_days': parse_extra_days(form, new_date)} if model is Event and 'end_date' in form else {}
+    def set_length(r):
+        for name, value in length.items():
+            setattr(r, name, value)
+
     # Repeat-rule changes always go to the whole series, whichever button was pressed.
     if is_series and scope == 'one' and not schedule_changed:
         row.title, row.description, row.date, row.time = title, description, new_date, new_time
+        set_length(row)
     elif is_series or schedule_changed:
         rows = series_rows(model, row)
         for r in rows:
             r.title, r.description, r.time = title, description, new_time
+            set_length(r)
         if schedule_changed:
             reschedule(model, row, new_date, rate, repeat_until)
         elif new_date != row.date:
@@ -412,6 +486,7 @@ def apply_edit(model, row, form):
                 r.date += shift
     else:
         row.title, row.description, row.date, row.time = title, description, new_date, new_time
+        set_length(row)
 
     todo.session.commit()
 
@@ -463,8 +538,8 @@ def index():
 
     return render_template('index.html', no_deadlines=no_deadlines, deadlines=deadlines,
                             undo_todo=undo_todo, todo_data=todo_data,
-                            weeks=build_weeks_around(focus_date or today), today=today, focus_date=focus_date,
-                            todos_by_date=todos_by_date, events_by_date=build_events_by_date())
+                            rows=build_calendar_rows(build_weeks_around(focus_date or today)), today=today, focus_date=focus_date,
+                            todos_by_date=todos_by_date)
 
 @app.get('/calendar/weeks')
 def calendar_weeks():
@@ -475,8 +550,50 @@ def calendar_weeks():
         weeks = build_weeks(start, count)
     except (ValueError, OverflowError):
         abort(400)
-    return render_template('calendar_weeks.html', weeks=weeks, today=local_today(), focus_date=None,
-                            todos_by_date=build_todos_by_date(), events_by_date=build_events_by_date())
+    return render_template('calendar_weeks.html', rows=build_calendar_rows(weeks), today=local_today(), focus_date=None,
+                            todos_by_date=build_todos_by_date())
+
+SEARCH_LIMIT = 50
+
+@app.get('/search')
+def search():
+    """Events and open todos whose title or description has every word typed.
+    A repeating item is listed once, at its next occurrence (or its last, if
+    it's over). Upcoming first, then undated todos, then past, newest first."""
+    words = request.args.get('q', '').casefold().split()
+    if not words:
+        return jsonify(results=[])
+    today = local_today()
+
+    def matches(item):
+        haystack = f'{item.title} {item.description}'.casefold()
+        return all(word in haystack for word in words)
+
+    upcoming, past = [], []
+    undated = [t for t in Todo.query.filter(Todo.date == None, Todo.done == False).all() if matches(t)]
+    for item in filter(matches, open_dated_todos() + Event.query.all()):
+        last_day = item.last_day if isinstance(item, Event) else item.date.date()
+        (upcoming if last_day >= today else past).append(item)
+    upcoming.sort(key=lambda item: (item.date, calendar_day_sort_key(item)))
+    past.sort(key=lambda item: (item.date, calendar_day_sort_key(item)), reverse=True)
+
+    results, seen_series = [], set()
+    for item in upcoming + undated + past:
+        kind = 'event' if isinstance(item, Event) else 'todo'
+        if item.reoccuring_rate and item.series_id is not None:
+            if (kind, item.series_id) in seen_series:
+                continue
+            seen_series.add((kind, item.series_id))
+        when = nice_date(item.date) if item.date else 'No date'
+        if kind == 'event' and item.extra_days:
+            when += f' – {nice_date(item.last_day)}'
+        if item.time:
+            when += f' · {nice_time(item.time)}'
+        if item.reoccuring_rate:
+            when += f' · repeats {item.reoccuring_rate}'
+        results.append({'kind': kind, 'id': item.id, 'title': item.title, 'when': when,
+                        'date': item.date.date().isoformat() if item.date else ''})
+    return jsonify(results=results[:SEARCH_LIMIT])
 
 @app.post('/create/')
 def create():
@@ -542,7 +659,8 @@ def create_event():
         occurrence_dates = [date]
 
     create_series(Event, occurrence_dates, title=title, description=description,
-                    time=time, reoccuring_rate=reoccuring_rate, repeat_until=repeat_until)
+                    time=time, extra_days=parse_extra_days(request.form, date),
+                    reoccuring_rate=reoccuring_rate, repeat_until=repeat_until)
 
     return back_to_page()
 

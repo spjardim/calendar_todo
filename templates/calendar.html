@@ -6,6 +6,9 @@
         --header-height: 56px;
         --row-gap: 10px;
         --visible-rows: 4;
+        --banner-height: 20px;
+        --bar-height: 20px;
+        --bar-gap: 4px;
         --row-height: calc((var(--box-height) - var(--header-height) - (var(--visible-rows) * var(--row-gap))) / var(--visible-rows));
 
         display: flex;
@@ -132,6 +135,7 @@
     }
 
     .calendar_week {
+        position: relative;
         display: flex;
         gap: 10px;
         flex-shrink: 0;
@@ -169,6 +173,7 @@
 
     .day_banner {
         flex-shrink: 0;
+        height: var(--banner-height);
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -202,6 +207,7 @@
     /* Busy days scroll inside their box instead of cutting items off. */
     .day_content {
         flex: 1;
+        margin-top: calc(var(--lanes, 0) * (var(--bar-height) + var(--bar-gap)));
         min-height: 0;
         display: flex;
         flex-direction: column;
@@ -244,6 +250,94 @@
         font-family: inherit;
     }
 
+    .day_time {
+        font-weight: bold;
+    }
+
+    /* Multi-day events: a layer over the week using the same seven columns as
+       the day boxes, starting just below their dates. */
+    .week_bars {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: calc(var(--banner-height) + 17px);
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        grid-auto-rows: var(--bar-height);
+        gap: var(--bar-gap) 10px;
+        pointer-events: none;
+    }
+
+    .week_bar {
+        pointer-events: auto;
+        padding-top: 0;
+        padding-bottom: 0;
+        border-radius: 0;
+        background-color: var(--color-cal);
+        color: var(--color-surface);
+    }
+
+    /* Rounded and inset where the event really starts or ends; flush with the
+       edge where it carries on into another week. */
+    .week_bar.starts {
+        margin-left: 8px;
+        border-top-left-radius: 4px;
+        border-bottom-left-radius: 4px;
+    }
+
+    .week_bar.ends {
+        margin-right: 8px;
+        border-top-right-radius: 4px;
+        border-bottom-right-radius: 4px;
+    }
+
+    #search_dialog {
+        width: min(520px, 92vw);
+    }
+
+    #search_dialog input {
+        width: 100%;
+        font-size: 1.1em;
+    }
+
+    .search_results {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-height: 50vh;
+        margin-top: 14px;
+        overflow-y: auto;
+    }
+
+    #search_dialog .search_result {
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        margin: 0;
+        padding: 10px 14px;
+        border: none;
+        border-left: 5px solid var(--color-cal);
+        background-color: var(--color-cal-tint);
+        color: var(--color-text);
+        font-family: var(--font-body);
+        font-size: 1em;
+        text-align: left;
+        text-transform: none;
+        letter-spacing: normal;
+    }
+
+    #search_dialog .search_result.todo {
+        border-left-color: var(--color-todo);
+        background-color: var(--color-todo-tint);
+    }
+
+    .search_result_when {
+        font-family: var(--font-mono);
+        font-size: 0.8em;
+        color: var(--color-text-muted);
+    }
+
     .day_todo:hover {
         background-color: var(--color-todo-dark);
         color: var(--color-surface);
@@ -259,6 +353,9 @@
     @media (pointer: coarse) {
         .calendar_box {
             --visible-rows: 3;
+            --banner-height: 32px;
+            --bar-height: 30px;
+            --bar-gap: 6px;
             flex: 3;
         }
 
@@ -294,6 +391,7 @@
         <h1>Calendar <span class="calendar_month" id="calendar_month"></span></h1>
         <div class="calendar_header_actions">
             <button type="button" class="add_btn" aria-label="Add event" onclick="document.getElementById('add_event_dialog_general').showModal()">+</button>
+            <button type="button" class="header_btn" onclick="openSearch()">Search</button>
             <span class="goto_date">
                 <button type="button" class="header_btn" onclick="openDatePicker()">Go to</button>
                 <input type="date" id="goto_date_input" aria-label="Go to date" tabindex="-1"
@@ -304,14 +402,19 @@
         </div>
     </div>
     {{ add_event_dialog() }}
+    <dialog id="search_dialog">
+        <input type="search" id="search_input" aria-label="Search events and todos" placeholder="Search events and todos" autocomplete="off">
+        <div class="search_results" id="search_results" aria-live="polite"></div>
+        <button type="button" onclick="this.closest('dialog').close()">Close</button>
+    </dialog>
     <div class="days_of_week">
         {% for day in ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] %}
         <div class="day_label">{{ day }}</div>
         {% endfor %}
     </div>
     {# The middle week is today's week, or the week picked with "Go to". #}
-    <div class="calendar_part" data-window-start="{{ weeks[0][0].isoformat() }}">
-        {% set focus_week_index = weeks|length // 2 %}
+    <div class="calendar_part" data-window-start="{{ rows[0].days[0].isoformat() }}">
+        {% set focus_week_index = rows|length // 2 %}
         {% include 'calendar_weeks.html' %}
     </div>
 </div>
@@ -338,6 +441,80 @@
             document.getElementById('focus-week').scrollIntoView({ block: 'start', behavior: 'smooth' });
         }
     }
+
+    function openSearch() {
+        document.getElementById('search_dialog').showModal();
+        document.getElementById('search_input').select();
+    }
+
+    (function () {
+        var input = document.getElementById('search_input');
+        var list = document.getElementById('search_results');
+        var timer = null;
+        var latest = 0;
+
+        function message(text) {
+            var p = document.createElement('p');
+            p.textContent = text;
+            list.replaceChildren(p);
+        }
+
+        function openResult(result) {
+            document.getElementById('search_dialog').close();
+            // Undated todos aren't on the calendar, so open them directly.
+            if (result.date) { goToDate(result.date); } else { openTodo(result.id); }
+        }
+
+        function show(results) {
+            if (!results.length) { message('Nothing found.'); return; }
+            list.replaceChildren.apply(list, results.map(function (result) {
+                var button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'search_result ' + result.kind;
+                var title = document.createElement('b');
+                title.textContent = result.title;
+                var when = document.createElement('span');
+                when.className = 'search_result_when';
+                when.textContent = result.when;
+                button.append(title, when);
+                button.addEventListener('click', function () { openResult(result); });
+                return button;
+            }));
+        }
+
+        function search() {
+            var request = ++latest;  // Ignore answers to anything but the newest search.
+            if (!input.value.trim()) { list.replaceChildren(); return; }
+            fetch('/search?q=' + encodeURIComponent(input.value))
+                .then(function (r) {
+                    if (!r.ok) { throw new Error('HTTP ' + r.status); }
+                    return r.json();
+                })
+                .then(function (data) { if (request === latest) { show(data.results); } })
+                .catch(function () { if (request === latest) { message('Search failed. Try again.'); } });
+        }
+
+        input.addEventListener('input', function () {
+            clearTimeout(timer);
+            timer = setTimeout(search, 200);
+        });
+    })();
+
+    // Moving an event's start date moves its end date along, so it keeps its length.
+    document.addEventListener('focusin', function (e) {
+        if (e.target.name === 'date') { e.target.dataset.previous = e.target.value; }
+    });
+    document.addEventListener('change', function (e) {
+        var start = e.target;
+        var end = start.name === 'date' && start.form && start.form.elements.namedItem('end_date');
+        if (!end || !start.value) { return; }
+        if (end.value && start.dataset.previous) {
+            var moved = Date.parse(end.value) + Date.parse(start.value) - Date.parse(start.dataset.previous);
+            end.value = new Date(moved).toISOString().slice(0, 10);
+        }
+        end.min = start.value;
+        start.dataset.previous = start.value;
+    });
 
     // Endless scrolling, plus keeping the scroll position across reloads: the
     // auto-refresh, the refresh button, and the redirect after adding or editing
