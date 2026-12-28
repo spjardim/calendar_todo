@@ -299,7 +299,7 @@
                 <input type="date" id="goto_date_input" aria-label="Go to date" tabindex="-1"
                        value="{{ (focus_date or today).isoformat() }}" onchange="goToDate(this.value)">
             </span>
-            <button type="button" class="header_btn" onclick="goHome()">Home</button>
+            <button type="button" class="header_btn" onclick="goToToday()">Today</button>
             <button type="button" class="header_btn refresh_btn" aria-label="Refresh" title="Refresh" onclick="location.reload()">&#8635;</button>
         </div>
     </div>
@@ -331,7 +331,7 @@
         if (value) { location.href = '/?date=' + encodeURIComponent(value); }
     }
 
-    function goHome() {
+    function goToToday() {
         if (viewingOtherDate) {
             location.href = '/';
         } else {
